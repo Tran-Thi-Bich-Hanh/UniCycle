@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import {
@@ -9,7 +9,6 @@ import {
 } from "@/lib/utils/handover-token";
 import { executeOrderCompletionAndPassportTransfer } from "@/lib/utils/passport-transfer";
 import { processItemChainQueue } from "@/lib/blockchain/relayer";
-import { SNOWTRACE_BASE_URL } from "@/lib/blockchain/abi";
 import { getPublicReviewCountsByUserIds } from "@/lib/utils/reputation";
 
 interface RouteParams {
@@ -377,30 +376,28 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       );
     });
 
-    let latestTxHash: string | null = null;
-    let snowtraceUrl: string | null = null;
-
+    const willQueueChain = Boolean(order.listing.itemId && result.passportId);
     if (order.listing.itemId && result.passportId) {
-      try {
-        const syncResult = await processItemChainQueue(order.listing.itemId);
-        latestTxHash = syncResult.latestTxHash;
-        snowtraceUrl =
-          syncResult.snowtraceUrl ||
-          (latestTxHash ? `${SNOWTRACE_BASE_URL}/tx/${latestTxHash}` : null);
-      } catch (chainErr) {
-        console.warn(
-          "⚠️ Lỗi đồng bộ chuyển giao Passport lên Fuji sau xác nhận QR:",
-          chainErr
-        );
-      }
+      const itemIdToSync = order.listing.itemId;
+      after(async () => {
+        try {
+          await processItemChainQueue(itemIdToSync);
+        } catch (chainErr) {
+          console.warn(
+            "⚠️ Lỗi nền (after) đồng bộ chuyển giao Passport lên Fuji sau xác nhận QR:",
+            chainErr
+          );
+        }
+      });
     }
 
     return NextResponse.json({
       status: "COMPLETED",
       transferredOwnerSeq: result.transferredOwnerSeq,
       passportId: result.passportId,
-      txHash: latestTxHash,
-      snowtraceUrl,
+      txHash: null,
+      snowtraceUrl: null,
+      chainSyncStatus: willQueueChain ? "QUEUED" : null,
       message:
         result.transferredOwnerSeq !== null
           ? `Đã xác nhận nhận hàng thành công! Bạn đã tiếp nhận Digital Product Passport (Đời chủ #${result.transferredOwnerSeq}).`

@@ -1136,6 +1136,11 @@ export function SellForm() {
                     </a>
                   )}
                 </div>
+                {!createdListingResult.snowtraceUrl && (
+                  <p className="text-[11px] text-[#02457A]/80 leading-relaxed pt-0.5">
+                    Bằng chứng đang được đồng bộ nền lên Avalanche Fuji — bạn có thể theo dõi trực tiếp tại trang Hành trình đồ vật.
+                  </p>
+                )}
               </div>
             )}
 

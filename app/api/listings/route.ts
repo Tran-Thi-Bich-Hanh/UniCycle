@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -7,7 +7,6 @@ import { removeVietnameseTones } from "@/lib/utils/vietnamese";
 import { checkProhibitedContent } from "@/lib/utils/prohibited-words";
 import { FALLBACK_PRODUCTS } from "@/lib/data/mock-fallback";
 import { processItemChainQueue } from "@/lib/blockchain/relayer";
-import { SNOWTRACE_BASE_URL } from "@/lib/blockchain/abi";
 import { getPublicReviewCountsByUserIds } from "@/lib/utils/reputation";
 
 const SCHOOL_CODE_TO_SHORTNAME: Record<string, string> = {
@@ -592,19 +591,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let latestTxHash: string | null = null;
-    let snowtraceUrl: string | null = null;
-
+    const willQueueChain = Boolean(finalItemId && finalPassportId);
     if (finalItemId && finalPassportId) {
-      try {
-        const syncResult = await processItemChainQueue(finalItemId);
-        latestTxHash = syncResult.latestTxHash;
-        snowtraceUrl =
-          syncResult.snowtraceUrl ||
-          (latestTxHash ? `${SNOWTRACE_BASE_URL}/tx/${latestTxHash}` : null);
-      } catch (chainErr) {
-        console.warn("⚠️ Lỗi phát sóng giao dịch Passport lên Fuji ngay khi đăng tin:", chainErr);
-      }
+      const itemIdToSync = finalItemId;
+      after(async () => {
+        try {
+          await processItemChainQueue(itemIdToSync);
+        } catch (chainErr) {
+          console.warn("⚠️ Lỗi nền (after) phát sóng giao dịch Passport lên Fuji:", chainErr);
+        }
+      });
     }
 
     return NextResponse.json(
@@ -612,8 +608,9 @@ export async function POST(req: NextRequest) {
         message: "Đăng tin bán món đồ thành công!",
         listing: createdListing,
         passportId: finalPassportId,
-        txHash: latestTxHash,
-        snowtraceUrl,
+        txHash: null,
+        snowtraceUrl: null,
+        chainSyncStatus: willQueueChain ? "QUEUED" : null,
       },
       { status: 201 }
     );
