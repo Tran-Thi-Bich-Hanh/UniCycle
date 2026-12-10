@@ -5,6 +5,10 @@ import { getSessionUser } from "@/lib/auth";
 import { executeOrderCompletionAndPassportTransfer } from "@/lib/utils/passport-transfer";
 import { processItemChainQueue } from "@/lib/blockchain/relayer";
 import { HEADER_CATEGORIES } from "@/lib/constants/categories";
+import {
+  createPrivateSignedUrl,
+  deleteStorageObject,
+} from "@/lib/storage/supabase-storage";
 
 async function requireAdmin() {
   const sessionUser = await getSessionUser();
@@ -416,6 +420,22 @@ export async function GET() {
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
 
+    // Cấp Signed URL ngắn hạn (15 phút) cho ảnh thẻ sinh viên trong bucket private
+    const cardRefs = new Set<string>();
+    for (const u of sortedUsers) {
+      if (u.studentCardUrl) cardRefs.add(u.studentCardUrl);
+    }
+    for (const s of pendingStudents) {
+      if (s.studentCardUrl) cardRefs.add(s.studentCardUrl);
+    }
+    const signedCardEntries = await Promise.all(
+      Array.from(cardRefs).map(async (ref) => [
+        ref,
+        await createPrivateSignedUrl(ref, 900),
+      ] as const)
+    );
+    const signedCardMap = new Map<string, string | null>(signedCardEntries);
+
     const users = sortedUsers.map((u) => ({
       id: u.id,
       displayName: u.displayName,
@@ -424,12 +444,17 @@ export async function GET() {
       status: u.status,
       isStudentVerified: u.isStudentVerified,
       studentVerifiedAt: u.studentVerifiedAt ? u.studentVerifiedAt.toISOString() : null,
-      studentCardUrl: u.studentCardUrl,
+      studentCardUrl: u.studentCardUrl ? signedCardMap.get(u.studentCardUrl) ?? null : null,
       reputationScore: u.reputationScore,
       dorm: u.dorm,
       createdAt: u.createdAt.toISOString(),
       school: u.school,
       _count: u._count,
+    }));
+
+    const signedPendingStudents = pendingStudents.map((s) => ({
+      ...s,
+      studentCardUrl: s.studentCardUrl ? signedCardMap.get(s.studentCardUrl) ?? null : null,
     }));
 
     return NextResponse.json({
@@ -446,7 +471,7 @@ export async function GET() {
         activeOrdersCount,
         disputedOrdersCount: disputedOrders.length,
         pendingReportsCount,
-        pendingStudentCardsCount: pendingStudents.length,
+        pendingStudentCardsCount: signedPendingStudents.length,
         flaggedPassportsCount,
         pendingChainTxsCount,
       },
@@ -460,7 +485,7 @@ export async function GET() {
       disputedOrders,
       passports,
       reports,
-      pendingStudents,
+      pendingStudents: signedPendingStudents,
       chainTxs,
     });
   } catch (error) {
@@ -1228,12 +1253,14 @@ export async function POST(req: NextRequest) {
 
       const targetUser = await prisma.user.findUnique({
         where: { id: targetUserId },
-        select: { id: true, displayName: true },
+        select: { id: true, displayName: true, studentCardUrl: true },
       });
 
       if (!targetUser) {
         return NextResponse.json({ error: "Không tìm thấy tài khoản sinh viên." }, { status: 404 });
       }
+
+      const previousCardUrl = targetUser.studentCardUrl;
 
       await prisma.$transaction(async (tx) => {
         await tx.user.update({
@@ -1260,6 +1287,10 @@ export async function POST(req: NextRequest) {
           },
         });
       });
+
+      if (previousCardUrl) {
+        await deleteStorageObject(previousCardUrl);
+      }
 
       return NextResponse.json({
         success: true,

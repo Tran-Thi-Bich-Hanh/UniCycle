@@ -7,6 +7,7 @@ import {
   SessionUser,
 } from "@/lib/auth";
 import { FALLBACK_SCHOOLS } from "@/lib/data/mock-fallback";
+import { deleteStorageObject } from "@/lib/storage/supabase-storage";
 
 const FALLBACK_SCHOOL_DOMAINS: Record<string, string> = {
   "ktx-b": "vnuhcm.edu.vn",
@@ -189,6 +190,7 @@ export async function POST(req: NextRequest) {
         const matchedSchool = await resolveDbSchool(schoolIdInput, emailDomain);
 
         if (dbUser) {
+          const previousCardUrl = dbUser.studentCardUrl;
           const updated = await prisma.user.update({
             where: { id: dbUser.id },
             data: {
@@ -200,6 +202,10 @@ export async function POST(req: NextRequest) {
             },
             include: { school: true },
           });
+
+          if (previousCardUrl) {
+            await deleteStorageObject(previousCardUrl);
+          }
 
           await prisma.notification.create({
             data: {
@@ -310,6 +316,7 @@ export async function POST(req: NextRequest) {
       const matchedSchool = await resolveDbSchool(schoolIdInput, null);
 
       if (dbUser) {
+        const previousCardUrl = dbUser.studentCardUrl;
         const updated = await prisma.user.update({
           where: { id: dbUser.id },
           data: {
@@ -319,6 +326,10 @@ export async function POST(req: NextRequest) {
           },
           include: { school: true },
         });
+
+        if (previousCardUrl && previousCardUrl !== studentCardUrl) {
+          await deleteStorageObject(previousCardUrl);
+        }
 
         await prisma.notification.create({
           data: {

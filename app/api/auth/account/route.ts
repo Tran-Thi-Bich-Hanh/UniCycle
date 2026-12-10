@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getSessionUser, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { deleteStorageObjects } from "@/lib/storage/supabase-storage";
 
 /**
  * DELETE /api/auth/account
@@ -82,6 +83,7 @@ export async function DELETE(req: NextRequest) {
 
         const anonymizedEmail = `deleted_${crypto.randomBytes(12).toString("hex")}@deleted.unicycle.local`;
         const now = new Date();
+        const storageRefsToDelete = [dbUser.avatarUrl, dbUser.studentCardUrl];
 
         summary = await prisma.$transaction(async (tx) => {
           // 1. Crypto-shredding trên PassportOwner (BR34):
@@ -168,6 +170,8 @@ export async function DELETE(req: NextRequest) {
             archivedItemsCount: archived.count,
           };
         });
+
+        await deleteStorageObjects(storageRefsToDelete);
       }
     } catch (dbErr) {
       console.error("⚠️ Lỗi DB khi xóa tài khoản Crypto-shredding:", dbErr);

@@ -7,6 +7,7 @@ import {
   SessionUser,
 } from "@/lib/auth";
 import { FALLBACK_SCHOOLS } from "@/lib/data/mock-fallback";
+import { deleteStorageObject } from "@/lib/storage/supabase-storage";
 
 const FALLBACK_SCHOOL_SHORT_NAMES: Record<string, string> = {
   "ktx-b": "KTX Khu B",
@@ -319,6 +320,7 @@ export async function PATCH(req: NextRequest) {
       const matchedSchool = schoolIdInput ? await resolveSchool(schoolIdInput) : null;
 
       if (dbUser) {
+        const previousAvatarUrl = dbUser.avatarUrl;
         const updated = await prisma.user.update({
           where: { id: dbUser.id },
           data: {
@@ -331,6 +333,14 @@ export async function PATCH(req: NextRequest) {
           },
           include: { school: true },
         });
+
+        if (
+          avatarUrlInput !== undefined &&
+          previousAvatarUrl &&
+          previousAvatarUrl !== (avatarUrlInput || null)
+        ) {
+          await deleteStorageObject(previousAvatarUrl);
+        }
 
         updatedSessionUser = {
           id: updated.id,

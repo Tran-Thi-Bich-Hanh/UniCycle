@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import { checkProhibitedContent } from "@/lib/utils/prohibited-words";
 import { buildListingSearchText } from "@/lib/utils/listing-search";
+import { deleteStorageObjects } from "@/lib/storage/supabase-storage";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -335,6 +336,9 @@ export async function DELETE(req: NextRequest, { params }: RouteParams) {
     const listing = await prisma.listing.findUnique({
       where: { id },
       include: {
+        images: {
+          select: { url: true },
+        },
         orders: {
           where: {
             status: { in: ["ACCEPTED", "WAITING_CONFIRMATION"] },
@@ -371,10 +375,12 @@ export async function DELETE(req: NextRequest, { params }: RouteParams) {
       );
     }
 
-    // Xóa tin đăng (cascade listing images)
+    // Xóa tin đăng (cascade listing images) và dọn file ảnh trên Storage
+    const imageUrlsToDelete = listing.images.map((img) => img.url);
     await prisma.listing.delete({
       where: { id },
     });
+    await deleteStorageObjects(imageUrlsToDelete);
 
     return NextResponse.json({
       message: "Đã xóa tin đăng thành công.",
