@@ -32,11 +32,11 @@
 
 **Independent Test**: `POST /api/listings` and `POST /api/orders/[id]/handover` return immediately with `chainSyncStatus: "QUEUED"` while `after()` runs `processItemChainQueue`; receipt timeouts preserve `ChainTx.status = SUBMITTED`; `GET /api/cron/reconcile` finalizes `SUBMITTED` rows; `GET /api/passport/[id]/verify` never fakes `VERIFIED_MATCH` 5/5.
 
-- [ ] T008 [US2] Update `lib/blockchain/relayer.ts` to persist `ChainTx.txHash` under `ChainTx.status = SUBMITTED` immediately on broadcast, keep `SUBMITTED` with `ChainTx.lastError` (<= 500 chars) on 20s receipt timeout (halting dependent queued txs for the item), transition reverted txs to `FAILED`/`NEEDS_ATTENTION` (`ChainTx.attempts >= 3`), include `transfers`/`flagged` in `buildCalldataAnchorHex`, and add `reconcileSubmittedChainTxs(limit)` (per `data-model.md` `ChainTx.*`)
-- [ ] T009 [US2] Wire `reconcileSubmittedChainTxs(10)` into `app/api/cron/reconcile/route.ts` before pending queue retries (depends on T008)
-- [ ] T010 [US2] Update `lib/blockchain/verifier.ts` to check `getTransactionReceipt` (`status === "success"`), parse `UNICYCLE_PASSPORT_V1|...` calldata via `parseCalldataAnchor`, return `MISMATCH_DETECTED` / `PARTIAL_ANCHOR_VERIFIED` / `PENDING_SYNC` / `VERIFIED_MATCH` truthfully, and update `components/passport/PassportClient.tsx` badge UI for `PARTIAL_ANCHOR_VERIFIED`
-- [ ] T011 [P] [US2] Move `processItemChainQueue` into Next.js `after()` in `app/api/listings/route.ts` (`POST`), `app/api/orders/[id]/handover/route.ts` (`POST`), and `app/api/orders/[id]/route.ts` (`PATCH` `confirm_handover`), returning `chainSyncStatus: "QUEUED"`, and add async sync note in `components/sell/SellForm.tsx`
-- [ ] T012 [US2] Run verification gate (`npx prisma generate; npm run lint; npx tsc --noEmit; npm run build`) for Task 2
+- [x] T008 [US2] Update `lib/blockchain/relayer.ts` to persist `ChainTx.txHash` under `ChainTx.status = SUBMITTED` immediately on broadcast, keep `SUBMITTED` with `ChainTx.lastError` (<= 500 chars) on 20s receipt timeout (halting dependent queued txs for the item), transition reverted txs to `FAILED`/`NEEDS_ATTENTION` (`ChainTx.attempts >= 3`), include `transfers`/`flagged` in `buildCalldataAnchorHex`, and add `reconcileSubmittedChainTxs(limit)` (per `data-model.md` `ChainTx.*`)
+- [x] T009 [US2] Wire `reconcileSubmittedChainTxs(10)` into `app/api/cron/reconcile/route.ts` before pending queue retries (depends on T008)
+- [x] T010 [US2] Update `lib/blockchain/verifier.ts` to check `getTransactionReceipt` (`status === "success"`), parse `UNICYCLE_PASSPORT_V1|...` calldata via `parseCalldataAnchor`, return `MISMATCH_DETECTED` / `PARTIAL_ANCHOR_VERIFIED` / `PENDING_SYNC` / `VERIFIED_MATCH` truthfully, and update `components/passport/PassportClient.tsx` badge UI for `PARTIAL_ANCHOR_VERIFIED`
+- [x] T011 [P] [US2] Move `processItemChainQueue` into Next.js `after()` in `app/api/listings/route.ts` (`POST`), `app/api/orders/[id]/handover/route.ts` (`POST`), and `app/api/orders/[id]/route.ts` (`PATCH` `confirm_handover`), returning `chainSyncStatus: "QUEUED"`, and add async sync note in `components/sell/SellForm.tsx`
+- [x] T012 [US2] Run verification gate (`npx prisma generate; npm run lint; npx tsc --noEmit; npm run build`) for Task 2
 
 **Checkpoint (Task 2)**: Stop and submit Task 2 for user review & commit before starting Task 3.
 
