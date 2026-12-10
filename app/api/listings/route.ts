@@ -1,218 +1,80 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
-import { removeVietnameseTones } from "@/lib/utils/vietnamese";
 import { checkProhibitedContent } from "@/lib/utils/prohibited-words";
+import { buildListingSearchText } from "@/lib/utils/listing-search";
 import { FALLBACK_PRODUCTS } from "@/lib/data/mock-fallback";
 import { processItemChainQueue } from "@/lib/blockchain/relayer";
-import { getPublicReviewCountsByUserIds } from "@/lib/utils/reputation";
+import {
+  ListingSortOption,
+  queryMarketplaceListings,
+  SCHOOL_CODE_TO_SHORTNAME,
+} from "@/lib/data/marketplace";
 
-const SCHOOL_CODE_TO_SHORTNAME: Record<string, string> = {
-  "ktx-b": "KTX Khu B",
-  "ktx-a": "KTX Khu A",
-  hcmut: "ĐH Bách Khoa",
-  hcmus: "ĐH KHTN",
-  ueh: "UEH",
-  uit: "ĐH CNTT",
-};
+function parseOptionalInt(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function normalizeSortOption(value: string | null): ListingSortOption {
+  if (value === "newest" || value === "price_asc" || value === "price_desc") {
+    return value;
+  }
+  return "verified_priority";
+}
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") || "").trim();
-  const categorySlug = searchParams.get("category");
-  const campus = searchParams.get("campus"); // schoolId hoặc shortName
-  const minPrice = searchParams.get("minPrice") ? parseInt(searchParams.get("minPrice")!) : undefined;
-  const maxPrice = searchParams.get("maxPrice") ? parseInt(searchParams.get("maxPrice")!) : undefined;
-  const condition = searchParams.get("condition");
+  const category = searchParams.get("category") || undefined;
+  const campus = searchParams.get("campus") || undefined;
+  const minPrice = parseOptionalInt(searchParams.get("minPrice"));
+  const maxPrice = parseOptionalInt(searchParams.get("maxPrice"));
+  const conditionParam = searchParams.get("condition");
+  const conditions =
+    conditionParam && conditionParam !== "all"
+      ? conditionParam
+          .split(",")
+          .map((c) => c.trim())
+          .filter(Boolean)
+      : undefined;
   const isFree = searchParams.get("isFree") === "true";
   const hasPassport = searchParams.get("hasPassport") === "true";
   const verifiedOnly = searchParams.get("verifiedOnly") === "true";
   const multiOwner = searchParams.get("multiOwner") === "true";
-  const sort = searchParams.get("sort") || "verified_priority"; // verified_priority, newest, price_asc, price_desc
+  const sort = normalizeSortOption(searchParams.get("sort"));
+  const page = parseOptionalInt(searchParams.get("page")) ?? 1;
+  const limit = parseOptionalInt(searchParams.get("limit")) ?? 24;
 
   try {
-    const andConditions: Prisma.ListingWhereInput[] = [];
-    const where: Prisma.ListingWhereInput = {
-      status: "AVAILABLE",
-      expiresAt: {
-        gt: new Date(),
-      },
-    };
-
-    if (categorySlug && categorySlug !== "all") {
-      where.category = { slug: categorySlug };
-    }
-
-    if (campus && campus !== "all") {
-      const mappedShortName = SCHOOL_CODE_TO_SHORTNAME[campus];
-      andConditions.push({
-        OR: [
-          { schoolId: campus },
-          ...(mappedShortName ? [{ school: { shortName: mappedShortName } }] : []),
-          { school: { shortName: { contains: campus, mode: "insensitive" } } },
-        ],
-      });
-    }
-
-    if (isFree) {
-      andConditions.push({
-        OR: [{ isFree: true }, { price: 0 }],
-      });
-    } else {
-      if (minPrice !== undefined || maxPrice !== undefined) {
-        where.price = {};
-        if (minPrice !== undefined) where.price.gte = minPrice;
-        if (maxPrice !== undefined) where.price.lte = maxPrice;
-      }
-    }
-
-    if (andConditions.length > 0) {
-      where.AND = andConditions;
-    }
-
-    if (condition && condition !== "all") {
-      where.condition = { contains: condition, mode: "insensitive" };
-    }
-
-    if (hasPassport) {
-      where.item = {
-        passportEnabled: true,
-      };
-    }
-
-    if (verifiedOnly) {
-      where.seller = {
-        isStudentVerified: true,
-      };
-    }
-
-    let listings = await prisma.listing.findMany({
-      where,
-      include: {
-        school: true,
-        category: true,
-        seller: true,
-        item: {
-          include: {
-            owners: true,
-          },
-        },
-        images: {
-          orderBy: {
-            position: "asc",
-          },
-        },
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
-      take: 50,
+    const result = await queryMarketplaceListings({
+      q,
+      category,
+      campus,
+      minPrice,
+      maxPrice,
+      conditions,
+      isFree,
+      hasPassport,
+      verifiedOnly,
+      multiOwner,
+      sort,
+      page,
+      limit,
     });
 
-    // Lọc tìm kiếm tiếng Việt có/không dấu phía backend
-    if (q) {
-      const normalizedQuery = removeVietnameseTones(q);
-      listings = listings.filter((l) => {
-        const titleNorm = removeVietnameseTones(l.title);
-        const descNorm = removeVietnameseTones(l.description);
-        const catNorm = l.category ? removeVietnameseTones(l.category.name) : "";
-        const schoolNorm = l.school ? removeVietnameseTones(l.school.name + " " + l.school.shortName) : "";
-
-        return (
-          titleNorm.includes(normalizedQuery) ||
-          descNorm.includes(normalizedQuery) ||
-          catNorm.includes(normalizedQuery) ||
-          schoolNorm.includes(normalizedQuery)
-        );
-      });
-    }
-
-    if (multiOwner) {
-      listings = listings.filter((l) => (l.item?.owners?.length ?? 0) >= 2);
-    }
-
-    // Sắp xếp
-    listings.sort((a, b) => {
-      if (sort === "verified_priority") {
-        // Ưu tiên tin của Sinh viên đã xác minh (BR19)
-        const aVerified = a.seller?.isStudentVerified ? 1 : 0;
-        const bVerified = b.seller?.isStudentVerified ? 1 : 0;
-        if (aVerified !== bVerified) return bVerified - aVerified;
-        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-      }
-      if (sort === "price_asc") return a.price - b.price;
-      if (sort === "price_desc") return b.price - a.price;
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-    });
-
-    const reviewCounts = await getPublicReviewCountsByUserIds(
-      listings.map((l) => l.seller.id)
-    );
-
-    // Định dạng dữ liệu an toàn (BR01, BR36: Ẩn SĐT công khai nếu người bán chọn hidePhone)
-    const formatted = listings.map((l) => ({
-      id: l.id,
-      title: l.title,
-      price: l.price,
-      isFree: l.isFree,
-      condition: l.condition,
-      description: l.description,
-      zaloPhone: l.hidePhone ? undefined : l.zaloPhone,
-      hidePhone: l.hidePhone,
-      createdAt: l.createdAt.toISOString(),
-      school: l.school
-        ? {
-            id: l.school.id,
-            name: l.school.name,
-            shortName: l.school.shortName,
-            area: l.school.area,
-          }
-        : null,
-      category: l.category
-        ? {
-            id: l.category.id,
-            name: l.category.name,
-            slug: l.category.slug,
-          }
-        : null,
-      seller: {
-        id: l.seller.id,
-        displayName: l.seller.displayName,
-        avatarUrl: l.seller.avatarUrl,
-        isStudentVerified: l.seller.isStudentVerified,
-        reputationScore: l.seller.reputationScore,
-        reviewCount: reviewCounts.get(l.seller.id) ?? 0,
-        dorm: l.seller.dorm,
-      },
-      item: l.item
-        ? {
-            id: l.item.id,
-            passportEnabled: l.item.passportEnabled,
-            passportId: l.item.passportId,
-            passportStatus: l.item.passportStatus,
-            owners: l.item.owners.map((o) => ({
-              seq: o.seq,
-              showName: o.showName,
-            })),
-          }
-        : null,
-      images: l.images.map((img) => ({
-        id: img.id,
-        url: img.url,
-      })),
-    }));
-
-    return NextResponse.json({
-      listings: formatted,
-      total: formatted.length,
-    });
+    return NextResponse.json(result);
   } catch (error) {
     console.warn("⚠️ Lỗi truy vấn Database /api/listings (dùng fallback):", error);
     return NextResponse.json({
       listings: FALLBACK_PRODUCTS,
       total: FALLBACK_PRODUCTS.length,
+      page: 1,
+      limit,
+      totalPages: 1,
+      hasMore: false,
     });
   }
 }
@@ -361,7 +223,7 @@ export async function POST(req: NextRequest) {
         where: {
           OR: [{ id: categoryId }, { slug: categoryId }],
         },
-        select: { id: true },
+        select: { id: true, name: true },
       });
 
       if (!dbCategory) {
@@ -382,11 +244,18 @@ export async function POST(req: NextRequest) {
             { name: { contains: schoolId, mode: "insensitive" } },
           ],
         },
-        select: { id: true },
+        select: { id: true, name: true, shortName: true },
       });
 
       const resolvedCategoryId = dbCategory.id;
       const resolvedSchoolId = dbSchool?.id || null;
+      const listingSearchText = buildListingSearchText({
+        title: title.trim(),
+        description: description.trim(),
+        categoryName: dbCategory.name,
+        schoolName: dbSchool?.name,
+        schoolShortName: dbSchool?.shortName,
+      });
 
       // 7d. Kiểm tra giới hạn 10 tin/ngày (BR16)
       const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -536,6 +405,7 @@ export async function POST(req: NextRequest) {
             categoryId: resolvedCategoryId,
             title: title.trim(),
             description: description.trim(),
+            searchText: listingSearchText,
             price: numericPrice,
             isFree: finalIsFree,
             condition,
