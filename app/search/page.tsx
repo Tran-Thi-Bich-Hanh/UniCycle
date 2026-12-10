@@ -12,8 +12,10 @@ async function SearchContent({ searchParams }: SearchPageProps) {
   const resolvedParams = await searchParams;
   const q = resolvedParams.q || "";
 
-  const { products, categories, schools } = await getMarketplaceData({
-    limit: 50,
+  const { products, categories, schools, total, hasMore } = await getMarketplaceData({
+    q,
+    page: 1,
+    limit: 24,
   });
 
   return (
@@ -22,6 +24,8 @@ async function SearchContent({ searchParams }: SearchPageProps) {
       categories={categories}
       schools={schools}
       initialQuery={q}
+      initialTotal={total}
+      initialHasMore={hasMore}
     />
   );
 }

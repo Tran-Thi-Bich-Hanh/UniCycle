@@ -8,9 +8,7 @@ import { CategorySyncItem, syncCategoriesWithHeader } from "@/lib/constants/cate
 import {
   CONDITION_GRADE_OPTIONS,
   ConditionGrade,
-  getConditionGrade,
 } from "@/lib/utils/condition";
-import { removeVietnameseTones } from "@/lib/utils/vietnamese";
 
 interface SchoolOption {
   id: string;
@@ -27,6 +25,45 @@ interface ProductsExplorerProps {
   initialCampus?: string;
   initialVerifiedOnly?: boolean;
   initialMultiOwner?: boolean;
+  initialTotal?: number;
+  initialHasMore?: boolean;
+}
+
+const PAGE_SIZE = 24;
+
+function buildFilterQueryString(params: {
+  searchQuery: string;
+  selectedCategory: string;
+  selectedCampus: string;
+  selectedPriceIndex: number;
+  selectedConditions: ConditionGrade[];
+  onlyMultiOwner: boolean;
+  onlyVerifiedStudent: boolean;
+  sortBy: "verified" | "newest" | "price_asc" | "price_desc";
+}): string {
+  const sp = new URLSearchParams();
+  const trimmedQ = params.searchQuery.trim();
+  if (trimmedQ) sp.set("q", trimmedQ);
+  if (params.selectedCategory && params.selectedCategory !== "all") {
+    sp.set("category", params.selectedCategory);
+  }
+  if (params.selectedCampus && params.selectedCampus !== "all") {
+    sp.set("campus", params.selectedCampus);
+  }
+  const priceRange = PRICE_RANGES[params.selectedPriceIndex];
+  if (priceRange?.isFreeOnly) {
+    sp.set("isFree", "true");
+  } else {
+    if (priceRange?.min !== undefined) sp.set("minPrice", String(priceRange.min));
+    if (priceRange?.max !== undefined) sp.set("maxPrice", String(priceRange.max));
+  }
+  if (params.selectedConditions.length > 0) {
+    sp.set("condition", params.selectedConditions.join(","));
+  }
+  if (params.onlyMultiOwner) sp.set("multiOwner", "true");
+  if (params.onlyVerifiedStudent) sp.set("verifiedOnly", "true");
+  sp.set("sort", params.sortBy === "verified" ? "verified_priority" : params.sortBy);
+  return sp.toString();
 }
 
 interface PriceRangeOption {
@@ -54,16 +91,33 @@ export function ProductsExplorer({
   initialCampus = "all",
   initialVerifiedOnly = false,
   initialMultiOwner = false,
+  initialTotal,
+  initialHasMore = false,
 }: ProductsExplorerProps) {
   const [prevInitialQuery, setPrevInitialQuery] = useState(initialQuery);
   const [prevInitialCategory, setPrevInitialCategory] = useState(initialCategory);
   const [prevInitialCampus, setPrevInitialCampus] = useState(initialCampus);
   const [prevInitialVerifiedOnly, setPrevInitialVerifiedOnly] = useState(initialVerifiedOnly);
   const [prevInitialMultiOwner, setPrevInitialMultiOwner] = useState(initialMultiOwner);
+  const [prevInitialProducts, setPrevInitialProducts] = useState(initialProducts);
 
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [selectedCampus, setSelectedCampus] = useState(initialCampus);
+
+  const [selectedPriceIndex, setSelectedPriceIndex] = useState(0);
+  const [selectedConditions, setSelectedConditions] = useState<ConditionGrade[]>([]);
+  const [onlyMultiOwner, setOnlyMultiOwner] = useState(initialMultiOwner);
+  const [onlyVerifiedStudent, setOnlyVerifiedStudent] = useState(initialVerifiedOnly);
+  const [sortBy, setSortBy] = useState<"verified" | "newest" | "price_asc" | "price_desc">("verified");
+
+  const [products, setProducts] = useState<ProductCardData[]>(initialProducts);
+  const [total, setTotal] = useState<number>(initialTotal ?? initialProducts.length);
+  const [page, setPage] = useState<number>(1);
+  const [hasMore, setHasMore] = useState<boolean>(initialHasMore);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   if (prevInitialQuery !== initialQuery) {
     setPrevInitialQuery(initialQuery);
@@ -77,12 +131,6 @@ export function ProductsExplorer({
     setPrevInitialCampus(initialCampus);
     setSelectedCampus(initialCampus);
   }
-
-  const [selectedPriceIndex, setSelectedPriceIndex] = useState(0);
-  const [selectedConditions, setSelectedConditions] = useState<ConditionGrade[]>([]);
-  const [onlyMultiOwner, setOnlyMultiOwner] = useState(initialMultiOwner);
-  const [onlyVerifiedStudent, setOnlyVerifiedStudent] = useState(initialVerifiedOnly);
-
   if (prevInitialVerifiedOnly !== initialVerifiedOnly) {
     setPrevInitialVerifiedOnly(initialVerifiedOnly);
     setOnlyVerifiedStudent(initialVerifiedOnly);
@@ -91,11 +139,24 @@ export function ProductsExplorer({
     setPrevInitialMultiOwner(initialMultiOwner);
     setOnlyMultiOwner(initialMultiOwner);
   }
-  const [sortBy, setSortBy] = useState<"verified" | "newest" | "price_asc" | "price_desc">("verified");
+  if (prevInitialProducts !== initialProducts) {
+    setPrevInitialProducts(initialProducts);
+    setProducts(initialProducts);
+    setTotal(initialTotal ?? initialProducts.length);
+    setPage(1);
+    setHasMore(initialHasMore);
+    setSelectedPriceIndex(0);
+    setSelectedConditions([]);
+    setSortBy("verified");
+    setLoadError(null);
+  }
+
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
   const mobileFilterTriggerRef = useRef<HTMLButtonElement | null>(null);
   const closeMobileFilterBtnRef = useRef<HTMLButtonElement | null>(null);
+  const lastAppliedSsrKeyRef = useRef<string | null>(null);
+  const lastRequestedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     const handleHeaderSearch = (event: Event) => {
@@ -155,101 +216,122 @@ export function ProductsExplorer({
     );
   };
 
-  const filteredProducts = useMemo(() => {
-    return initialProducts
-      .filter((p) => {
-        if (searchQuery.trim()) {
-          const normQ = removeVietnameseTones(searchQuery);
-          const normTitle = removeVietnameseTones(p.title);
-          const rawCatName = p.category ? p.category.name : "";
-          const syncedCatName = p.category?.slug
-            ? categoryNameBySlug.get(p.category.slug) || rawCatName
-            : rawCatName;
-          const normCat = removeVietnameseTones(`${rawCatName} ${syncedCatName}`);
-          const normSchool = p.school
-            ? removeVietnameseTones(`${p.school.name} ${p.school.shortName}`)
-            : "";
+  const ssrFilterKey = useMemo(
+    () =>
+      buildFilterQueryString({
+        searchQuery: initialQuery,
+        selectedCategory: initialCategory,
+        selectedCampus: initialCampus,
+        selectedPriceIndex: 0,
+        selectedConditions: [],
+        onlyMultiOwner: initialMultiOwner,
+        onlyVerifiedStudent: initialVerifiedOnly,
+        sortBy: "verified",
+      }),
+    [initialQuery, initialCategory, initialCampus, initialMultiOwner, initialVerifiedOnly]
+  );
 
-          if (
-            !normTitle.includes(normQ) &&
-            !normCat.includes(normQ) &&
-            !normSchool.includes(normQ)
-          ) {
-            return false;
-          }
-        }
+  const currentFilterKey = useMemo(
+    () =>
+      buildFilterQueryString({
+        searchQuery,
+        selectedCategory,
+        selectedCampus,
+        selectedPriceIndex,
+        selectedConditions,
+        onlyMultiOwner,
+        onlyVerifiedStudent,
+        sortBy,
+      }),
+    [
+      searchQuery,
+      selectedCategory,
+      selectedCampus,
+      selectedPriceIndex,
+      selectedConditions,
+      onlyMultiOwner,
+      onlyVerifiedStudent,
+      sortBy,
+    ]
+  );
 
-        if (selectedCategory !== "all") {
-          if (selectedCategory === "goc-0d-cho-tang") {
-            if (!p.isFree && p.price > 0 && p.category?.slug !== "goc-0d-cho-tang") {
-              return false;
-            }
-          } else if (p.category?.slug !== selectedCategory) {
-            return false;
-          }
-        }
+  useEffect(() => {
+    if (lastAppliedSsrKeyRef.current !== ssrFilterKey) {
+      lastAppliedSsrKeyRef.current = ssrFilterKey;
+      lastRequestedKeyRef.current = ssrFilterKey;
+      return;
+    }
 
-        if (selectedCampus !== "all") {
-          if (
-            p.school?.id !== selectedCampus &&
-            p.school?.shortName !== selectedCampus
-          ) {
-            return false;
-          }
-        }
+    if (lastRequestedKeyRef.current === currentFilterKey) {
+      return;
+    }
 
-        const priceRange = PRICE_RANGES[selectedPriceIndex];
-        if (priceRange.isFreeOnly) {
-          if (!p.isFree && p.price > 0) return false;
-        } else {
-          if (priceRange.min !== undefined && p.price < priceRange.min) return false;
-          if (priceRange.max !== undefined && p.price > priceRange.max) return false;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsLoading(true);
+      setLoadError(null);
+      try {
+        const res = await fetch(
+          `/api/listings?${currentFilterKey}&page=1&limit=${PAGE_SIZE}`,
+          { cache: "no-store", signal: controller.signal }
+        );
+        if (!res.ok) {
+          throw new Error("Không thể tải danh sách sản phẩm.");
         }
+        const data = await res.json();
+        lastRequestedKeyRef.current = currentFilterKey;
+        setProducts(Array.isArray(data.listings) ? data.listings : []);
+        setTotal(typeof data.total === "number" ? data.total : 0);
+        setPage(typeof data.page === "number" ? data.page : 1);
+        setHasMore(Boolean(data.hasMore));
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        setLoadError("Không thể cập nhật kết quả tìm kiếm lúc này. Vui lòng thử lại.");
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      }
+    }, 300);
 
-        if (selectedConditions.length > 0) {
-          const productGrade = getConditionGrade(p.condition);
-          if (!productGrade || !selectedConditions.includes(productGrade)) {
-            return false;
-          }
-        }
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [currentFilterKey, ssrFilterKey]);
 
-        if (onlyMultiOwner) {
-          if ((p.item?.owners?.length ?? 0) < 2) {
-            return false;
-          }
-        }
+  const handleLoadMore = async () => {
+    if (!hasMore || isLoadingMore || isLoading) return;
+    const nextPage = page + 1;
+    setIsLoadingMore(true);
+    setLoadError(null);
 
-        if (onlyVerifiedStudent) {
-          if (!p.seller.isStudentVerified) {
-            return false;
-          }
-        }
-
-        return true;
-      })
-      .sort((a, b) => {
-        if (sortBy === "verified") {
-          const aV = a.seller.isStudentVerified ? 1 : 0;
-          const bV = b.seller.isStudentVerified ? 1 : 0;
-          if (aV !== bV) return bV - aV;
-          return 0;
-        }
-        if (sortBy === "price_asc") return a.price - b.price;
-        if (sortBy === "price_desc") return b.price - a.price;
-        return 0;
+    try {
+      const res = await fetch(
+        `/api/listings?${currentFilterKey}&page=${nextPage}&limit=${PAGE_SIZE}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) {
+        throw new Error("Không thể tải thêm sản phẩm.");
+      }
+      const data = await res.json();
+      const nextItems: ProductCardData[] = Array.isArray(data.listings) ? data.listings : [];
+      setProducts((prev) => {
+        const existingIds = new Set(prev.map((item) => item.id));
+        const uniqueNext = nextItems.filter((item) => !existingIds.has(item.id));
+        return [...prev, ...uniqueNext];
       });
-  }, [
-    initialProducts,
-    searchQuery,
-    selectedCategory,
-    selectedCampus,
-    selectedPriceIndex,
-    selectedConditions,
-    onlyMultiOwner,
-    onlyVerifiedStudent,
-    sortBy,
-    categoryNameBySlug,
-  ]);
+      setTotal(typeof data.total === "number" ? data.total : total);
+      setPage(typeof data.page === "number" ? data.page : nextPage);
+      setHasMore(Boolean(data.hasMore));
+    } catch {
+      setLoadError("Không thể tải thêm sản phẩm. Vui lòng thử lại.");
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
 
   const resetFilters = () => {
     setSearchQuery("");
@@ -344,7 +426,8 @@ export function ProductsExplorer({
           <aside className="hidden lg:block lg:col-span-3 bg-white rounded-2xl border border-[#D6E8EE] p-5 shadow-xs sticky top-24">
             <FilterPanelContent
               idPrefix="desktop"
-              initialProducts={initialProducts}
+              initialProducts={products}
+              totalCount={total}
               categories={normalizedCategories}
               schools={schools}
               searchQuery={searchQuery}
@@ -370,12 +453,20 @@ export function ProductsExplorer({
           <main className="lg:col-span-9 space-y-4">
             {/* Thanh sắp xếp & Thống kê kết quả */}
             <div className="bg-white rounded-2xl border border-[#D6E8EE] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-              <div className="text-xs sm:text-sm font-bold text-[#001B48]">
-                Tìm thấy{" "}
-                <span className="text-[#016D96] text-base tabular-nums">
-                  {filteredProducts.length}
-                </span>{" "}
-                món đồ phù hợp
+              <div className="text-xs sm:text-sm font-bold text-[#001B48] inline-flex items-center gap-2">
+                <span>
+                  Tìm thấy{" "}
+                  <span className="text-[#016D96] text-base tabular-nums">
+                    {total}
+                  </span>{" "}
+                  món đồ phù hợp
+                </span>
+                {isLoading && (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#018ABE]">
+                    <span className="w-3.5 h-3.5 border-2 border-[#018ABE] border-t-transparent rounded-full animate-spin" />
+                    <span>Đang lọc...</span>
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2 self-end sm:self-auto">
@@ -478,13 +569,47 @@ export function ProductsExplorer({
               </div>
             )}
 
-            {/* Lưới sản phẩm Responsive */}
-            {filteredProducts.length > 0 ? (
-              <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3.5 sm:gap-5">
-                {filteredProducts.map((p) => (
-                  <ProductCard key={p.id} product={p} />
-                ))}
+            {loadError && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs font-semibold text-rose-700">
+                {loadError}
               </div>
+            )}
+
+            {/* Lưới sản phẩm Responsive */}
+            {products.length > 0 ? (
+              <>
+                <div
+                  className={`grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3.5 sm:gap-5 transition-opacity duration-150 ${
+                    isLoading ? "opacity-60" : "opacity-100"
+                  }`}
+                >
+                  {products.map((p) => (
+                    <ProductCard key={p.id} product={p} />
+                  ))}
+                </div>
+
+                {hasMore && (
+                  <div className="pt-4 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={handleLoadMore}
+                      disabled={isLoadingMore || isLoading}
+                      className="h-11 px-6 rounded-xl bg-white hover:bg-[#F4F9FB] border border-[#D6E8EE] hover:border-[#018ABE] text-xs sm:text-sm font-bold text-[#001B48] inline-flex items-center gap-2 shadow-2xs transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#018ABE]"
+                    >
+                      {isLoadingMore ? (
+                        <>
+                          <span className="w-4 h-4 border-2 border-[#018ABE] border-t-transparent rounded-full animate-spin" />
+                          <span>Đang tải thêm...</span>
+                        </>
+                      ) : (
+                        <span>
+                          Xem thêm sản phẩm ({Math.max(0, total - products.length)} còn lại)
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </>
             ) : (
               <div className="text-center py-16 px-4 bg-white rounded-2xl border border-[#D6E8EE] shadow-2xs space-y-3">
                 <div className="w-16 h-16 mx-auto rounded-full bg-[#E3F1F9] text-[#018ABE] flex items-center justify-center">
@@ -566,7 +691,8 @@ export function ProductsExplorer({
             <div className="flex-1 overflow-y-auto p-5">
               <FilterPanelContent
                 idPrefix="mobile"
-                initialProducts={initialProducts}
+                initialProducts={products}
+                totalCount={total}
                 categories={normalizedCategories}
                 schools={schools}
                 searchQuery={searchQuery}
@@ -599,7 +725,7 @@ export function ProductsExplorer({
                 onClick={() => setMobileFilterOpen(false)}
                 className="w-1/2 h-11 rounded-xl bg-[#018ABE] hover:bg-[#02457A] text-white text-xs font-bold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#018ABE] focus-visible:ring-offset-2"
               >
-                Xem {filteredProducts.length} món
+                Xem {total} món
               </button>
             </div>
           </div>
@@ -612,6 +738,7 @@ export function ProductsExplorer({
 interface FilterPanelContentProps {
   idPrefix: string;
   initialProducts: ProductCardData[];
+  totalCount: number;
   categories: CategorySyncItem[];
   schools: SchoolOption[];
   searchQuery: string;
@@ -635,6 +762,7 @@ interface FilterPanelContentProps {
 function FilterPanelContent({
   idPrefix,
   initialProducts,
+  totalCount,
   categories,
   schools,
   searchQuery,
@@ -697,7 +825,7 @@ function FilterPanelContent({
     : "Tất cả danh mục";
   const selectedCategoryCount =
     selectedCategory === "all"
-      ? initialProducts.length
+      ? totalCount
       : typeof selectedCategoryObj?.listingCount === "number"
         ? selectedCategoryObj.listingCount
         : initialProducts.filter((p) =>
@@ -858,15 +986,13 @@ function FilterPanelContent({
                   }`}
                 >
                   <span>Tất cả danh mục</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums leading-none ${
-                      selectedCategory === "all"
-                        ? "bg-white/20 text-white"
-                        : "bg-[#F4F9FB] text-[#02457A] border border-[#D6E8EE]"
-                    }`}
-                  >
-                    {initialProducts.length}
-                  </span>
+                  {selectedCategory === "all" && (
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums leading-none bg-white/20 text-white"
+                    >
+                      {totalCount}
+                    </span>
+                  )}
                 </button>
 
                 {categories.map((c) => {

@@ -12,8 +12,10 @@ async function CategoryContent({ params }: CategoryPageProps) {
   const resolvedParams = await params;
   const slug = resolvedParams.slug;
 
-  const { products, categories, schools } = await getMarketplaceData({
-    limit: 50,
+  const { products, categories, schools, total, hasMore } = await getMarketplaceData({
+    category: slug,
+    page: 1,
+    limit: 24,
   });
 
   return (
@@ -22,6 +24,8 @@ async function CategoryContent({ params }: CategoryPageProps) {
       categories={categories}
       schools={schools}
       initialCategory={slug}
+      initialTotal={total}
+      initialHasMore={hasMore}
     />
   );
 }

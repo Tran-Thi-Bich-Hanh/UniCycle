@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import { checkProhibitedContent } from "@/lib/utils/prohibited-words";
+import { buildListingSearchText } from "@/lib/utils/listing-search";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -111,6 +112,8 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       where: { id },
       include: {
         item: true,
+        category: { select: { name: true } },
+        school: { select: { name: true, shortName: true } },
         orders: {
           where: {
             status: { in: ["PENDING", "ACCEPTED", "WAITING_CONFIRMATION"] },
@@ -182,15 +185,33 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       const priceChanged = numericPrice !== listing.price;
       const conditionChanged = condition && condition !== listing.condition;
 
+      const nextTitle = title ? title.trim() : listing.title;
+      const nextDescription = description ? description.trim() : listing.description;
+      const nextSchool =
+        schoolId && schoolId !== listing.schoolId
+          ? await prisma.school.findUnique({
+              where: { id: schoolId },
+              select: { name: true, shortName: true },
+            })
+          : listing.school;
+      const nextSearchText = buildListingSearchText({
+        title: nextTitle,
+        description: nextDescription,
+        categoryName: listing.category?.name,
+        schoolName: nextSchool?.name,
+        schoolShortName: nextSchool?.shortName,
+      });
+
       await prisma.$transaction(async (tx) => {
         await tx.listing.update({
           where: { id },
           data: {
-            title: title ? title.trim() : undefined,
+            title: title ? nextTitle : undefined,
             price: numericPrice,
             isFree: finalIsFree,
             condition: condition || undefined,
-            description: description ? description.trim() : undefined,
+            description: description ? nextDescription : undefined,
+            searchText: nextSearchText,
             schoolId: schoolId || undefined,
             zaloPhone: zaloPhone ? zaloPhone.trim() : undefined,
             hidePhone: hidePhone !== undefined ? Boolean(hidePhone) : undefined,

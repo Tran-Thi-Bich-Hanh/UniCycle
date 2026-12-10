@@ -20,8 +20,14 @@ async function ProductsListContent({ searchParams }: PageProps) {
   const initialVerifiedOnly = resolvedParams.verified === "true";
   const initialMultiOwner = resolvedParams.multiOwner === "true";
 
-  const { products, categories, schools } = await getMarketplaceData({
-    limit: 50,
+  const { products, categories, schools, total, hasMore } = await getMarketplaceData({
+    q,
+    category,
+    campus,
+    verifiedOnly: initialVerifiedOnly,
+    multiOwner: initialMultiOwner,
+    page: 1,
+    limit: 24,
   });
 
   return (
@@ -34,6 +40,8 @@ async function ProductsListContent({ searchParams }: PageProps) {
       initialCampus={campus}
       initialVerifiedOnly={initialVerifiedOnly}
       initialMultiOwner={initialMultiOwner}
+      initialTotal={total}
+      initialHasMore={hasMore}
     />
   );
 }
