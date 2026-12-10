@@ -7,7 +7,11 @@ import {
   SessionUser,
 } from "@/lib/auth";
 import { FALLBACK_SCHOOLS } from "@/lib/data/mock-fallback";
-import { deleteStorageObject } from "@/lib/storage/supabase-storage";
+import {
+  deleteStorageObject,
+  getStudentCardPrefixForUser,
+  isAllowedImageUrl,
+} from "@/lib/storage/supabase-storage";
 
 const FALLBACK_SCHOOL_DOMAINS: Record<string, string> = {
   "ktx-b": "vnuhcm.edu.vn",
@@ -274,21 +278,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (
-      !studentCardUrl ||
-      (!studentCardUrl.startsWith("data:image/") &&
-        !studentCardUrl.startsWith("https://") &&
-        !studentCardUrl.startsWith("/"))
-    ) {
+    if (!isAllowedImageUrl(studentCardUrl, { allowPrivateRef: true })) {
       return NextResponse.json(
-        { error: "Vui lòng tải lên hình ảnh chụp mặt trước Thẻ Sinh Viên rõ nét." },
-        { status: 400 }
-      );
-    }
-
-    if (studentCardUrl.length > 4_000_000) {
-      return NextResponse.json(
-        { error: "Dung lượng ảnh thẻ quá lớn. Vui lòng chọn ảnh khác hoặc để hệ thống nén ảnh." },
+        {
+          error:
+            "Vui lòng tải lên hình ảnh chụp mặt trước Thẻ Sinh Viên qua hệ thống lưu trữ (không hỗ trợ Base64 trực tiếp).",
+        },
         { status: 400 }
       );
     }
@@ -305,6 +300,20 @@ export async function POST(req: NextRequest) {
         },
         include: { school: true },
       });
+
+      const resolvedUserId = dbUser?.id || sessionUser.id;
+      if (
+        studentCardUrl.startsWith("storage://") &&
+        !isAllowedImageUrl(studentCardUrl, {
+          allowPrivateRef: true,
+          requiredPrivatePrefix: getStudentCardPrefixForUser(resolvedUserId),
+        })
+      ) {
+        return NextResponse.json(
+          { error: "Tham chiếu ảnh thẻ sinh viên không thuộc tài khoản của bạn." },
+          { status: 403 }
+        );
+      }
 
       if (dbUser?.isStudentVerified) {
         return NextResponse.json(

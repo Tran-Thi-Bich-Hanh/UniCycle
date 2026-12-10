@@ -7,7 +7,10 @@ import {
   SessionUser,
 } from "@/lib/auth";
 import { FALLBACK_SCHOOLS } from "@/lib/data/mock-fallback";
-import { deleteStorageObject } from "@/lib/storage/supabase-storage";
+import {
+  deleteStorageObject,
+  isAllowedImageUrl,
+} from "@/lib/storage/supabase-storage";
 
 const FALLBACK_SCHOOL_SHORT_NAMES: Record<string, string> = {
   "ktx-b": "KTX Khu B",
@@ -288,14 +291,12 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (avatarUrlInput && avatarUrlInput.length > 0) {
-      const validAvatar =
-        avatarUrlInput.startsWith("https://") ||
-        avatarUrlInput.startsWith("http://") ||
-        avatarUrlInput.startsWith("/") ||
-        avatarUrlInput.startsWith("data:image/");
-      if (!validAvatar || avatarUrlInput.length > 2_000_000) {
+      if (!isAllowedImageUrl(avatarUrlInput, { allowPrivateRef: false })) {
         return NextResponse.json(
-          { error: "Ảnh đại diện không hợp lệ hoặc dung lượng quá lớn." },
+          {
+            error:
+              "Ảnh đại diện phải là URL lưu trữ hợp lệ (không hỗ trợ chuỗi Base64 trực tiếp).",
+          },
           { status: 400 }
         );
       }

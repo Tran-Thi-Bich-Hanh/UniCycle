@@ -6,6 +6,7 @@ import { checkProhibitedContent } from "@/lib/utils/prohibited-words";
 import { buildListingSearchText } from "@/lib/utils/listing-search";
 import { FALLBACK_PRODUCTS } from "@/lib/data/mock-fallback";
 import { processItemChainQueue } from "@/lib/blockchain/relayer";
+import { isAllowedImageUrl } from "@/lib/storage/supabase-storage";
 import {
   ListingSortOption,
   queryMarketplaceListings,
@@ -162,6 +163,22 @@ export async function POST(req: NextRequest) {
         { error: "Mỗi tin đăng được tối đa 5 hình ảnh thật theo quy định." },
         { status: 400 }
       );
+    }
+
+    for (const img of images) {
+      if (
+        !img ||
+        typeof img.url !== "string" ||
+        !isAllowedImageUrl(img.url, { allowPrivateRef: false })
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "Định dạng đường dẫn hình ảnh không hợp lệ (không hỗ trợ Base64 trực tiếp). Vui lòng tải ảnh qua hệ thống lưu trữ.",
+          },
+          { status: 400 }
+        );
+      }
     }
 
     // 4. Kiểm tra từ khóa hàng cấm (BR17)
