@@ -226,6 +226,7 @@ model Listing {
 
   title         String
   description   String
+  searchText    String          @default("")
   price         Int             @default(0) // VNĐ
   isFree        Boolean         @default(false)
   condition     String          // "Mới 99%", "Còn rất tốt", "Đã sử dụng"
@@ -247,6 +248,7 @@ model Listing {
   @@index([status])
   @@index([categoryId])
   @@index([schoolId])
+  @@index([status, expiresAt, createdAt])
 }
 
 model ListingImage {

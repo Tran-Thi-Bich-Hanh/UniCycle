@@ -1,5 +1,6 @@
 import { PrismaClient, Role, UserStatus, IdentityLevel, PassportStatus, PassportEventType, ConfirmationLevel, TransferKind, ListingStatus } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { buildListingSearchText } from "../lib/utils/listing-search";
 
 const prisma = new PrismaClient();
 
@@ -243,14 +244,23 @@ async function main() {
 
   // Tạo Tin đăng cho Máy tính Casio
   const expiresAfter30Days = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const casioTitle = "Máy tính Casio fx-580VNX chính hãng Bitex (Đời chủ #2, nguyên tem)";
+  const casioDesc = "Máy tính dòng X chuyên dụng cho sinh viên thi Giải tích, Đại số tuyến tính và Vật lý. Phím bấm nảy êm, nắp và màn hình không vết trầy, có Product Passport tra cứu minh bạch nguồn gốc.";
   await prisma.listing.create({
     data: {
       itemId: itemCasio.id,
       sellerId: studentNam.id,
       schoolId: ktxB.id,
       categoryId: catElectronics.id,
-      title: "Máy tính Casio fx-580VNX chính hãng Bitex (Đời chủ #2, nguyên tem)",
-      description: "Máy tính dòng X chuyên dụng cho sinh viên thi Giải tích, Đại số tuyến tính và Vật lý. Phím bấm nảy êm, nắp và màn hình không vết trầy, có Product Passport tra cứu minh bạch nguồn gốc.",
+      title: casioTitle,
+      description: casioDesc,
+      searchText: buildListingSearchText({
+        title: casioTitle,
+        description: casioDesc,
+        categoryName: catElectronics.name,
+        schoolName: ktxB.name,
+        schoolShortName: ktxB.shortName,
+      }),
       price: 380000,
       isFree: false,
       condition: "Mới 98%",
@@ -300,14 +310,23 @@ async function main() {
     },
   });
 
+  const fanTitle = "Quạt lỡ Senko êm ru, gió mạnh tiết kiệm điện phòng KTX";
+  const fanDesc = "Quạt đứng Senko cao 1m, 3 nấc gió êm không ồn ban đêm, lồng sắt sơn chống rỉ an toàn. Tặng kèm ổ cắm nối dài 3 chấu cho bạn nào ở KTX Khu B.";
   await prisma.listing.create({
     data: {
       itemId: itemFan.id,
       sellerId: studentNam.id,
       schoolId: ktxB.id,
       categoryId: catHome.id,
-      title: "Quạt lỡ Senko êm ru, gió mạnh tiết kiệm điện phòng KTX",
-      description: "Quạt đứng Senko cao 1m, 3 nấc gió êm không ồn ban đêm, lồng sắt sơn chống rỉ an toàn. Tặng kèm ổ cắm nối dài 3 chấu cho bạn nào ở KTX Khu B.",
+      title: fanTitle,
+      description: fanDesc,
+      searchText: buildListingSearchText({
+        title: fanTitle,
+        description: fanDesc,
+        categoryName: catHome.name,
+        schoolName: ktxB.name,
+        schoolShortName: ktxB.shortName,
+      }),
       price: 130000,
       isFree: false,
       condition: "Còn rất tốt",
@@ -326,13 +345,22 @@ async function main() {
   });
 
   // 7. Tạo Món đồ #3: Góc 0đ Cho Tặng Giáo trình
+  const bookTitle = "Bộ Giáo trình Giải tích 1 & 2 ĐHQG kèm tuyển tập đề thi (Tặng 0đ)";
+  const bookDesc = "Mình đã qua môn nên tặng lại hoàn toàn miễn phí cho các bạn khóa mới K24, K25. Sách đã đánh dấu sẵn các công thức quan trọng và tip giải nhanh giữa kỳ.";
   await prisma.listing.create({
     data: {
       sellerId: studentYen.id,
       schoolId: ktxB.id,
       categoryId: catFree.id,
-      title: "Bộ Giáo trình Giải tích 1 & 2 ĐHQG kèm tuyển tập đề thi (Tặng 0đ)",
-      description: "Mình đã qua môn nên tặng lại hoàn toàn miễn phí cho các bạn khóa mới K24, K25. Sách đã đánh dấu sẵn các công thức quan trọng và tip giải nhanh giữa kỳ.",
+      title: bookTitle,
+      description: bookDesc,
+      searchText: buildListingSearchText({
+        title: bookTitle,
+        description: bookDesc,
+        categoryName: catFree.name,
+        schoolName: ktxB.name,
+        schoolShortName: ktxB.shortName,
+      }),
       price: 0,
       isFree: true,
       condition: "Đã sử dụng",
