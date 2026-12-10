@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { compressImage } from "@/lib/utils/image-compress";
+import { uploadCompressedImage } from "@/lib/utils/upload-image-client";
 
 interface SchoolOption {
   id: string;
@@ -88,6 +89,23 @@ export function ProfileClient() {
   const [schoolId, setSchoolId] = useState("");
   const [dorm, setDorm] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
+  const [pendingAvatarBlob, setPendingAvatarBlob] = useState<Blob | null>(null);
+  const avatarBlobUrlRef = useRef<string | null>(null);
+
+  const clearPendingBlobUrl = () => {
+    if (avatarBlobUrlRef.current) {
+      URL.revokeObjectURL(avatarBlobUrlRef.current);
+      avatarBlobUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (avatarBlobUrlRef.current) {
+        URL.revokeObjectURL(avatarBlobUrlRef.current);
+      }
+    };
+  }, []);
 
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -145,10 +163,13 @@ export function ProfileClient() {
     (displayName.trim() !== (profile?.displayName || "") ||
       schoolId !== (profile?.schoolId || "") ||
       dorm.trim() !== (profile?.dorm || "") ||
-      avatarUrl.trim() !== (profile?.avatarUrl || ""));
+      avatarUrl.trim() !== (profile?.avatarUrl || "") ||
+      Boolean(pendingAvatarBlob));
 
   const handleReset = () => {
     if (!profile) return;
+    clearPendingBlobUrl();
+    setPendingAvatarBlob(null);
     setDisplayName(profile.displayName || "");
     setSchoolId(profile.schoolId || "");
     setDorm(profile.dorm || "");
@@ -157,6 +178,8 @@ export function ProfileClient() {
   };
 
   const handleRemoveAvatar = () => {
+    clearPendingBlobUrl();
+    setPendingAvatarBlob(null);
     setAvatarUrl("");
   };
 
@@ -169,7 +192,11 @@ export function ProfileClient() {
     }
     try {
       const compressed = await compressImage(file, 400, 400, 0.8);
-      setAvatarUrl(compressed.dataUrl);
+      clearPendingBlobUrl();
+      const previewUrl = URL.createObjectURL(compressed.blob);
+      avatarBlobUrlRef.current = previewUrl;
+      setAvatarUrl(previewUrl);
+      setPendingAvatarBlob(compressed.blob);
       setFeedback(null);
     } catch {
       setFeedback({ type: "error", message: "Không thể xử lý ảnh đại diện." });
@@ -182,6 +209,16 @@ export function ProfileClient() {
     setFeedback(null);
 
     try {
+      let finalAvatarUrl = avatarUrl.trim();
+      if (pendingAvatarBlob) {
+        const uploaded = await uploadCompressedImage(
+          pendingAvatarBlob,
+          "avatar",
+          "avatar.jpg"
+        );
+        finalAvatarUrl = uploaded.url;
+      }
+
       const res = await fetch("/api/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -189,7 +226,7 @@ export function ProfileClient() {
           displayName: displayName.trim(),
           schoolId,
           dorm: dorm.trim(),
-          avatarUrl: avatarUrl.trim(),
+          avatarUrl: finalAvatarUrl,
         }),
       });
       const data = await res.json();
@@ -198,6 +235,10 @@ export function ProfileClient() {
         setFeedback({ type: "error", message: data.error || "Không thể lưu thay đổi." });
         return;
       }
+
+      clearPendingBlobUrl();
+      setPendingAvatarBlob(null);
+      setAvatarUrl(data.user?.avatarUrl ?? finalAvatarUrl);
 
       if (data.user) {
         setProfile((prev) =>
@@ -226,8 +267,14 @@ export function ProfileClient() {
       });
       window.dispatchEvent(new Event("unicycle-auth-change"));
       router.refresh();
-    } catch {
-      setFeedback({ type: "error", message: "Lỗi kết nối máy chủ khi lưu hồ sơ." });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message:
+          err instanceof Error && err.message
+            ? err.message
+            : "Lỗi kết nối máy chủ khi lưu hồ sơ.",
+      });
     } finally {
       setSaving(false);
     }

@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { compressImage, CompressedImageResult } from "@/lib/utils/image-compress";
+import { uploadCompressedImage } from "@/lib/utils/upload-image-client";
 import { checkProhibitedContent } from "@/lib/utils/prohibited-words";
 import { CONDITION_GRADE_OPTIONS } from "@/lib/utils/condition";
 import {
@@ -37,6 +38,8 @@ interface CurrentUser {
 interface UploadedImage {
   id: string;
   url: string;
+  blob?: Blob;
+  isObjectUrl?: boolean;
   sha256: string;
   compressedSize: number;
   originalSize: number;
@@ -315,7 +318,17 @@ export function SellForm() {
     }
   };
 
-  // Xử lý nén và tải ảnh lên từ máy
+  const objectUrlsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const urls = objectUrlsRef.current;
+    return () => {
+      urls.forEach((u) => URL.revokeObjectURL(u));
+      urls.clear();
+    };
+  }, []);
+
+  // Xử lý nén và xem trước ảnh bằng ObjectURL (chỉ tải lên Storage khi bấm Đăng bán)
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -336,10 +349,14 @@ export function SellForm() {
         if (!file.type.startsWith("image/")) continue;
 
         const compressed: CompressedImageResult = await compressImage(file, 1200, 1200, 0.82);
+        const previewUrl = URL.createObjectURL(compressed.blob);
+        objectUrlsRef.current.add(previewUrl);
 
         newImages.push({
           id: getNextImageId("img"),
-          url: compressed.dataUrl,
+          url: previewUrl,
+          blob: compressed.blob,
+          isObjectUrl: true,
           sha256: compressed.sha256,
           compressedSize: compressed.compressedSize,
           originalSize: compressed.originalSize,
@@ -357,9 +374,16 @@ export function SellForm() {
     }
   };
 
-  // Xóa ảnh đã chọn
+  // Xóa ảnh đã chọn và giải phóng ObjectURL
   const handleRemoveImage = (indexToRemove: number) => {
-    setImages((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+    setImages((prev) => {
+      const target = prev[indexToRemove];
+      if (target?.isObjectUrl) {
+        URL.revokeObjectURL(target.url);
+        objectUrlsRef.current.delete(target.url);
+      }
+      return prev.filter((_, idx) => idx !== indexToRemove);
+    });
   };
 
   // Chọn dữ liệu mẫu demo 1-chạm
@@ -439,6 +463,26 @@ export function SellForm() {
     setSubmitting(true);
 
     try {
+      const uploadedImages = await Promise.all(
+        images.map(async (img, idx) => {
+          if (img.blob) {
+            const uploaded = await uploadCompressedImage(
+              img.blob,
+              "listing",
+              `listing-${idx + 1}.jpg`
+            );
+            return {
+              url: uploaded.url,
+              sha256: uploaded.sha256 || img.sha256,
+            };
+          }
+          return {
+            url: img.url,
+            sha256: img.sha256,
+          };
+        })
+      );
+
       const payload = {
         title: title.trim(),
         categoryId,
@@ -452,10 +496,7 @@ export function SellForm() {
         passportEnabled: true,
         showNameOnPassport,
         resellItemId: resellItemData?.id || resellItemId || undefined,
-        images: images.map((img) => ({
-          url: img.url,
-          sha256: img.sha256,
-        })),
+        images: uploadedImages,
       };
 
       const res = await fetch("/api/listings", {
@@ -747,7 +788,13 @@ export function SellForm() {
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-4">
             {images.map((img, idx) => (
               <div key={img.id} className="relative aspect-square rounded-2xl overflow-hidden border border-slate-200 group bg-slate-50">
-                <Image src={img.url} alt={`Ảnh ${idx + 1}`} fill className="object-cover" />
+                <Image
+                  src={img.url}
+                  alt={`Ảnh ${idx + 1}`}
+                  fill
+                  unoptimized={Boolean(img.isObjectUrl)}
+                  className="object-cover"
+                />
                 {idx === 0 && (
                   <span className="absolute top-1.5 left-1.5 bg-[#018ABE] text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded-md shadow-xs">
                     Ảnh bìa

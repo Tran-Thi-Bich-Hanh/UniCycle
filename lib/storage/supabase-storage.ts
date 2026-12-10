@@ -117,6 +117,10 @@ function sanitizePathSegment(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "user";
 }
 
+export function getStudentCardPrefixForUser(userId: string): string {
+  return `student-cards/${sanitizePathSegment(userId)}/`;
+}
+
 export function parseStorageTarget(
   urlOrRef?: string | null
 ): { bucket: string; path: string } | null {

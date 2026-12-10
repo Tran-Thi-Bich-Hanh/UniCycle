@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { compressImage } from "@/lib/utils/image-compress";
+import { uploadCompressedImage } from "@/lib/utils/upload-image-client";
 
 interface SchoolOption {
   id: string;
@@ -46,9 +47,19 @@ export function VerifyStudentClient() {
   const [dorm, setDorm] = useState("");
 
   const [cardPreviewUrl, setCardPreviewUrl] = useState<string | null>(null);
+  const [cardBlob, setCardBlob] = useState<Blob | null>(null);
   const [cardCompressInfo, setCardCompressInfo] = useState<string | null>(null);
   const [compressing, setCompressing] = useState(false);
   const [consentDecree13, setConsentDecree13] = useState(false);
+  const previewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current && previewUrlRef.current.startsWith("blob:")) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
 
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -113,7 +124,13 @@ export function VerifyStudentClient() {
     setFeedback(null);
     try {
       const compressed = await compressImage(file, 1200, 1200, 0.82);
-      setCardPreviewUrl(compressed.dataUrl);
+      if (previewUrlRef.current && previewUrlRef.current.startsWith("blob:")) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+      const nextPreviewUrl = URL.createObjectURL(compressed.blob);
+      previewUrlRef.current = nextPreviewUrl;
+      setCardPreviewUrl(nextPreviewUrl);
+      setCardBlob(compressed.blob);
       const kbAfter = Math.round(compressed.compressedSize / 1024);
       setCardCompressInfo(`Đã nén tối ưu (${kbAfter} KB, giảm ${compressed.compressionRatio}%)`);
     } catch {
@@ -179,16 +196,30 @@ export function VerifyStudentClient() {
 
   const handleSubmitCard = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!cardBlob) {
+      setFeedback({
+        type: "error",
+        message: "Vui lòng tải lên hình ảnh chụp mặt trước Thẻ Sinh Viên rõ nét.",
+      });
+      return;
+    }
+
     setSubmitting(true);
     setFeedback(null);
 
     try {
+      const uploaded = await uploadCompressedImage(
+        cardBlob,
+        "student_card",
+        "student-card.jpg"
+      );
+
       const res = await fetch("/api/auth/verify-student", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           method: "student_card",
-          studentCardUrl: cardPreviewUrl,
+          studentCardUrl: uploaded.storageRef,
           schoolId,
           dorm: dorm.trim(),
           consentDecree13,
@@ -200,6 +231,7 @@ export function VerifyStudentClient() {
         return;
       }
 
+      setCardBlob(null);
       setVerification((prev) =>
         prev
           ? {
@@ -217,10 +249,13 @@ export function VerifyStudentClient() {
       });
       window.dispatchEvent(new Event("unicycle-auth-change"));
       router.refresh();
-    } catch {
+    } catch (err) {
       setFeedback({
         type: "error",
-        message: "Lỗi kết nối máy chủ khi tải ảnh thẻ sinh viên.",
+        message:
+          err instanceof Error && err.message
+            ? err.message
+            : "Lỗi kết nối máy chủ khi tải ảnh thẻ sinh viên.",
       });
     } finally {
       setSubmitting(false);
