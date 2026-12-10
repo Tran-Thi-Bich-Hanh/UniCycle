@@ -81,11 +81,11 @@
 
 **Independent Test**: Submit new listings, avatars, and student cards from UI and confirm DB holds only short Storage URLs/`storage://` refs; send `data:image/...` directly to APIs and confirm HTTP `400`; run `scripts/migrate-base64-images.ts --dry-run`.
 
-- [ ] T024 [P] [US4] Create `lib/utils/upload-image-client.ts` (`uploadCompressedImage` sending `FormData` to `POST /api/uploads/image`)
-- [ ] T025 [US4] Update `components/sell/SellForm.tsx`, `components/auth/VerifyStudentClient.tsx`, and `components/profile/ProfileClient.tsx` to preview compressed blobs via `URL.createObjectURL` (revoking on remove/unmount) and upload via `uploadCompressedImage` only upon submit (depends on T024)
-- [ ] T026 [US4] Enforce strict URL/reference validation (per `data-model.md` `ListingImage.url`, `User.avatarUrl`, `User.studentCardUrl` — max 2048 chars, reject `data:image/` & `javascript:`, verify `student-cards/<dbUserId>/` prefix) in `app/api/listings/route.ts`, `app/api/profile/route.ts`, and `app/api/auth/verify-student/route.ts`
-- [ ] T027 [P] [US4] Create idempotent `scripts/migrate-base64-images.ts` (`--dry-run` supported) migrating legacy `data:image/` values in `ListingImage.url`, `User.avatarUrl`, and `User.studentCardUrl` to Supabase Storage
-- [ ] T028 [US4] Run `quickstart.md` verification and full gate (`npx prisma generate; npm run lint; npx tsc --noEmit; npm run build`) for Task 4B
+- [x] T024 [P] [US4] Create `lib/utils/upload-image-client.ts` (`uploadCompressedImage` sending `FormData` to `POST /api/uploads/image`)
+- [x] T025 [US4] Update `components/sell/SellForm.tsx`, `components/auth/VerifyStudentClient.tsx`, and `components/profile/ProfileClient.tsx` to preview compressed blobs via `URL.createObjectURL` (revoking on remove/unmount) and upload via `uploadCompressedImage` only upon submit (depends on T024)
+- [x] T026 [US4] Enforce strict URL/reference validation (per `data-model.md` `ListingImage.url`, `User.avatarUrl`, `User.studentCardUrl` — max 2048 chars, reject `data:image/` & `javascript:`, verify `student-cards/<dbUserId>/` prefix) in `app/api/listings/route.ts`, `app/api/profile/route.ts`, and `app/api/auth/verify-student/route.ts`
+- [x] T027 [P] [US4] Create idempotent `scripts/migrate-base64-images.ts` (`--dry-run` supported) migrating legacy `data:image/` values in `ListingImage.url`, `User.avatarUrl`, and `User.studentCardUrl` to Supabase Storage
+- [x] T028 [US4] Run `quickstart.md` verification and full gate (`npx prisma generate; npm run lint; npx tsc --noEmit; npm run build`) for Task 4B
 
 **Checkpoint (Task 4B)**: Stop and submit Task 4B for final user review & commit.
 
