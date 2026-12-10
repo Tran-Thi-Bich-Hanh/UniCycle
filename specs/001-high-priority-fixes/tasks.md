@@ -48,12 +48,12 @@
 
 **Independent Test**: Seed/backfill >50 listings and verify `GET /api/listings?q=...&multiOwner=true&page=1&limit=24` returns matching listings older than the newest 50 with accurate `total` and `hasMore`.
 
-- [ ] T013 [US3] Add `Listing.searchText` (`String @default("")`) and `@@index([status, expiresAt, createdAt])` to `prisma/schema.prisma` (per `data-model.md` `Listing.searchText`, `Listing.status`, `Listing.expiresAt`) and run `npx prisma db push`
-- [ ] T014 [P] [US3] Create `lib/utils/listing-search.ts` (`buildListingSearchText`, `tokenizeSearchQuery`) and `scripts/backfill-search-text.ts` (depends on T013)
-- [ ] T015 [US3] Populate `Listing.searchText` on `POST /api/listings` (`app/api/listings/route.ts`), `PATCH /api/listings/[id]` (`app/api/listings/[id]/route.ts`), and `prisma/seed.ts` (depends on T014)
-- [ ] T016 [US3] Implement PostgreSQL `queryMarketplaceListings(filters)` (multi-token `Listing.searchText` match, `multiOwner` via `item.owners.some({ seq: { gte: 2 } })`, deterministic `orderBy`, offset pagination) in `lib/data/marketplace.ts` and refactor `GET /api/listings` (`app/api/listings/route.ts`) to use it (depends on T013, T014)
-- [ ] T017 [US3] Wire PostgreSQL filters & pagination into `app/products/page.tsx`, `app/search/page.tsx`, `app/categories/[slug]/page.tsx`, and `components/products/ProductsExplorer.tsx` (debounced fetch + `AbortController` + "Xem thêm") (depends on T016)
-- [ ] T018 [US3] Run backfill script & verification gate (`npx prisma generate; npm run lint; npx tsc --noEmit; npm run build`) for Task 3
+- [x] T013 [US3] Add `Listing.searchText` (`String @default("")`) and `@@index([status, expiresAt, createdAt])` to `prisma/schema.prisma` (per `data-model.md` `Listing.searchText`, `Listing.status`, `Listing.expiresAt`) and run `npx prisma db push`
+- [x] T014 [P] [US3] Create `lib/utils/listing-search.ts` (`buildListingSearchText`, `tokenizeSearchQuery`) and `scripts/backfill-search-text.ts` (depends on T013)
+- [x] T015 [US3] Populate `Listing.searchText` on `POST /api/listings` (`app/api/listings/route.ts`), `PATCH /api/listings/[id]` (`app/api/listings/[id]/route.ts`), and `prisma/seed.ts` (depends on T014)
+- [x] T016 [US3] Implement PostgreSQL `queryMarketplaceListings(filters)` (multi-token `Listing.searchText` match, `multiOwner` via `item.owners.some({ seq: { gte: 2 } })`, deterministic `orderBy`, offset pagination) in `lib/data/marketplace.ts` and refactor `GET /api/listings` (`app/api/listings/route.ts`) to use it (depends on T013, T014)
+- [x] T017 [US3] Wire PostgreSQL filters & pagination into `app/products/page.tsx`, `app/search/page.tsx`, `app/categories/[slug]/page.tsx`, and `components/products/ProductsExplorer.tsx` (debounced fetch + `AbortController` + "Xem thêm") (depends on T016)
+- [x] T018 [US3] Run backfill script & verification gate (`npx prisma generate; npm run lint; npx tsc --noEmit; npm run build`) for Task 3
 
 **Checkpoint (Task 3)**: Stop and submit Task 3 for user review & commit before starting Task 4A.
 
