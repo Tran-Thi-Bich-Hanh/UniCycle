@@ -1,0 +1,26 @@
+name: Scheduled Cron Reconcile (Vercel Hobby)
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  trigger-reconcile:
+    name: Trigger /api/cron/reconcile
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Call reconcile endpoint
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Skipping cron trigger: configure APP_URL and CRON_SECRET repository secrets to enable 15-minute reconciliation."
+            exit 0
+          fi
+          BASE_URL="${APP_URL%/}"
+          curl --fail --silent --show-error --max-time 30 \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${BASE_URL}/api/cron/reconcile"

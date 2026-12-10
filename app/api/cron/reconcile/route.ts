@@ -1,7 +1,16 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { reconcileExpiredOrders } from "@/lib/utils/order-timeouts";
 import { processItemChainQueue } from "@/lib/blockchain/relayer";
+
+function isMatchingSecret(candidate: string | null, expected: string): boolean {
+  if (!candidate) return false;
+  const candidateBuf = Buffer.from(candidate, "utf8");
+  const expectedBuf = Buffer.from(expected, "utf8");
+  if (candidateBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(candidateBuf, expectedBuf);
+}
 
 /**
  * GET /api/cron/reconcile
@@ -12,12 +21,25 @@ import { processItemChainQueue } from "@/lib/blockchain/relayer";
  */
 export async function GET(req: NextRequest) {
   try {
-    // Tùy chọn kiểm tra CRON_SECRET nếu được cấu hình trên môi trường production (Vercel Cron)
-    const cronSecret = process.env.CRON_SECRET;
+    // Kiểm tra CRON_SECRET (bắt buộc trên production)
+    const cronSecret = process.env.CRON_SECRET?.trim() || "";
+    if (process.env.NODE_ENV === "production" && !cronSecret) {
+      return NextResponse.json(
+        { error: "CRON_SECRET is not configured in production." },
+        { status: 500 }
+      );
+    }
+
     if (cronSecret) {
       const authHeader = req.headers.get("authorization");
+      const bearerToken = authHeader?.startsWith("Bearer ")
+        ? authHeader.slice(7).trim()
+        : null;
       const querySecret = new URL(req.url).searchParams.get("secret");
-      if (authHeader !== `Bearer ${cronSecret}` && querySecret !== cronSecret) {
+      if (
+        !isMatchingSecret(bearerToken, cronSecret) &&
+        !isMatchingSecret(querySecret, cronSecret)
+      ) {
         return NextResponse.json(
           { error: "Unauthorized cron invocation." },
           { status: 401 }
