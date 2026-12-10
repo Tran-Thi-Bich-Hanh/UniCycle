@@ -170,19 +170,28 @@ export function HandoverQrModal({
     return () => clearInterval(timer);
   }, [isOpen, qrData?.expiresAt, completedByScan]);
 
+  const isExpired = Boolean(qrData) && remainingSeconds <= 0;
+
   // Tự động kiểm tra xem người mua đã quét & xác nhận xong chưa (4 giây/lần)
   useEffect(() => {
-    if (!isOpen || completedByScan) return;
+    if (!isOpen || completedByScan || isExpired) return;
 
     const interval = setInterval(async () => {
       try {
-        const res = await fetch(`/api/orders/${orderId}`, { cache: "no-store" });
+        const res = await fetch(`/api/orders/${orderId}/status`, { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
-        const status = data.order?.status;
+        const status = typeof data?.status === "string" ? data.status : null;
         if (status === "COMPLETED" || status === "AUTO_COMPLETED") {
           setCompletedByScan(true);
           onCompletedRef.current();
+          clearInterval(interval);
+        } else if (
+          status === "CANCELLED" ||
+          status === "EXPIRED" ||
+          status === "REJECTED"
+        ) {
+          clearInterval(interval);
         }
       } catch {
         // Bỏ qua lỗi mạng tạm thời khi polling
@@ -190,7 +199,7 @@ export function HandoverQrModal({
     }, 4000);
 
     return () => clearInterval(interval);
-  }, [isOpen, orderId, completedByScan]);
+  }, [isOpen, orderId, completedByScan, isExpired]);
 
   const handleCopyLink = async () => {
     if (!qrData) return;
@@ -214,8 +223,6 @@ export function HandoverQrModal({
   };
 
   if (!isOpen) return null;
-
-  const isExpired = Boolean(qrData) && remainingSeconds <= 0;
 
   return (
     <div

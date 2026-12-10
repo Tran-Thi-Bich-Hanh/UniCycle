@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
-import { reconcileExpiredOrders } from "@/lib/utils/order-timeouts";
 import { executeOrderCompletionAndPassportTransfer } from "@/lib/utils/passport-transfer";
 import { processItemChainQueue } from "@/lib/blockchain/relayer";
 import { SNOWTRACE_BASE_URL } from "@/lib/blockchain/abi";
@@ -21,9 +20,6 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
         { status: 401 }
       );
     }
-
-    // Dọn dẹp timeout (bao gồm tự động hoàn tất đơn quá 48h theo BR13)
-    await reconcileExpiredOrders();
 
     const order = await prisma.order.findUnique({
       where: { id },

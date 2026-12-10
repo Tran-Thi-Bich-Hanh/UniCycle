@@ -2,7 +2,6 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
-import { reconcileExpiredOrders } from "@/lib/utils/order-timeouts";
 import { executeOrderCompletionAndPassportTransfer } from "@/lib/utils/passport-transfer";
 import { processItemChainQueue } from "@/lib/blockchain/relayer";
 import { HEADER_CATEGORIES } from "@/lib/constants/categories";
@@ -63,8 +62,6 @@ export async function GET() {
   try {
     const { errorResponse } = await requireAdmin();
     if (errorResponse) return errorResponse;
-
-    await reconcileExpiredOrders();
 
     const [
       totalUsers,

@@ -7,7 +7,6 @@ import {
   SessionUser,
 } from "@/lib/auth";
 import { FALLBACK_SCHOOLS } from "@/lib/data/mock-fallback";
-import { reconcileBlindReviews48h } from "@/lib/utils/reputation";
 
 const FALLBACK_SCHOOL_SHORT_NAMES: Record<string, string> = {
   "ktx-b": "KTX Khu B",
@@ -102,8 +101,6 @@ export async function GET() {
     }> = [];
 
     try {
-      await reconcileBlindReviews48h();
-
       const dbSchools = await prisma.school.findMany({
         orderBy: { name: "asc" },
       });
