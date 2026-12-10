@@ -65,11 +65,11 @@
 
 **Independent Test**: Upload via `POST /api/uploads/image`, verify `unicycle-public` vs `unicycle-private` placement, confirm `GET /api/admin` returns signed URLs for `storage://unicycle-private/...`, and confirm Admin `verify_student_card` physically removes the file from `unicycle-private`.
 
-- [ ] T019 [P] [US4] Create `lib/storage/supabase-storage.ts` (`unicycle-public` & `unicycle-private`, lazy `ensureBucketExists`, magic-byte + size validation, `uploadImageBuffer`, `createPrivateSignedUrl`, `deleteStorageObject`, `deleteStorageObjects`, `isAllowedImageUrl`) and remove hardcoded URL from `lib/supabase.ts`
-- [ ] T020 [US4] Create authenticated `app/api/uploads/image/route.ts` (`POST` multipart `file` + `purpose`) enforcing `ListingImage.url`, `User.avatarUrl`, and `User.studentCardUrl` path/format rules (depends on T019)
-- [ ] T021 [US4] Update `app/api/admin/route.ts` to resolve 15-minute signed URLs for `User.studentCardUrl` in `GET` and call `deleteStorageObject` after clearing `User.studentCardUrl = null` in `POST` `verify_student_card` (depends on T019)
-- [ ] T022 [P] [US4] Integrate `deleteStorageObject`/`deleteStorageObjects` in `app/api/auth/verify-student/route.ts` (on `edu_email` override or card re-upload), `app/api/profile/route.ts` (on `User.avatarUrl` replace/clear), `app/api/auth/account/route.ts` (on account deletion), and `app/api/listings/[id]/route.ts` (on `DELETE` listing `ListingImage.url` cleanup) (depends on T019)
-- [ ] T023 [US4] Run verification gate (`npx prisma generate; npm run lint; npx tsc --noEmit; npm run build`) for Task 4A
+- [x] T019 [P] [US4] Create `lib/storage/supabase-storage.ts` (`unicycle-public` & `unicycle-private`, lazy `ensureBucketExists`, magic-byte + size validation, `uploadImageBuffer`, `createPrivateSignedUrl`, `deleteStorageObject`, `deleteStorageObjects`, `isAllowedImageUrl`) and remove hardcoded URL from `lib/supabase.ts`
+- [x] T020 [US4] Create authenticated `app/api/uploads/image/route.ts` (`POST` multipart `file` + `purpose`) enforcing `ListingImage.url`, `User.avatarUrl`, and `User.studentCardUrl` path/format rules (depends on T019)
+- [x] T021 [US4] Update `app/api/admin/route.ts` to resolve 15-minute signed URLs for `User.studentCardUrl` in `GET` and call `deleteStorageObject` after clearing `User.studentCardUrl = null` in `POST` `verify_student_card` (depends on T019)
+- [x] T022 [P] [US4] Integrate `deleteStorageObject`/`deleteStorageObjects` in `app/api/auth/verify-student/route.ts` (on `edu_email` override or card re-upload), `app/api/profile/route.ts` (on `User.avatarUrl` replace/clear), `app/api/auth/account/route.ts` (on account deletion), and `app/api/listings/[id]/route.ts` (on `DELETE` listing `ListingImage.url` cleanup) (depends on T019)
+- [x] T023 [US4] Run verification gate (`npx prisma generate; npm run lint; npx tsc --noEmit; npm run build`) for Task 4A
 
 **Checkpoint (Task 4A)**: Stop and submit Task 4A for user review & commit before starting Task 4B.
 
