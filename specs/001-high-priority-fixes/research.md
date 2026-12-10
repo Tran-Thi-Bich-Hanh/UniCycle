@@ -8,7 +8,7 @@
 
 - **Decision**:
   1. Remove `reconcileExpiredOrders()` from `GET /api/listings`, `GET /api/orders`, `GET /api/orders/[id]`, and `GET /api/admin`, and remove `reconcileBlindReviews48h()` from `GET /api/profile`.
-  2. Add `vercel.json` scheduling `GET /api/cron/reconcile` (`*/10 * * * *` default for Vercel Pro; `0 2 * * *` if deploying on Vercel Hobby with optional external/GitHub Actions cron).
+  2. Add `vercel.json` scheduling `GET /api/cron/reconcile` at `"0 2 * * *"` (confirmed Vercel Hobby limit: max 1/day) paired with `.github/workflows/cron-reconcile.yml` (`*/15 * * * *` + `workflow_dispatch`) for free 15-minute reconciliation using `APP_URL` and `CRON_SECRET` secrets.
   3. Enforce `CRON_SECRET` fail-closed behavior in `GET /api/cron/reconcile` when `NODE_ENV === "production"` (HTTP `500` if env var missing, `401` on bearer/query mismatch) and document `CRON_SECRET` in `.env.example`.
   4. Add `GET /api/orders/[id]/status` querying only `{ id, status, buyerId, sellerId, updatedAt }` with `Cache-Control: no-store`, and update `HandoverQrModal` to poll it every 4 seconds (stopping automatically on expiry or terminal state).
 

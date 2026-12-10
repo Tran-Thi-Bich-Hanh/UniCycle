@@ -21,7 +21,7 @@ Remediate the four 🟠 High architectural issues identified in `docs/architectu
 **Target Platform**: Vercel Serverless / Node.js runtime (`next/server` `after()` supported via `waitUntil`), modern mobile and desktop browsers  
 **Project Type**: Full-stack Next.js Web Monolith (`app/` RSC & API Route Handlers + `components/` + `lib/` + `prisma/`)  
 **Performance Goals**: `< 300B` payload on `GET /api/orders/[id]/status`; `< 1s` response on `POST /api/listings` and `POST /api/orders/[id]/handover` (no 25s RPC wait); `<= 2048`-char URLs in PostgreSQL image columns instead of multi-MB Base64 blobs  
-**Constraints**: Must obey `AGENTS.md` Atomic Task workflow (implement ONE task, verify, give commit commands, stop for user acceptance); must comply with Vietnam Decree 13/2023/NĐ-CP for student ID card storage and deletion; `vercel.json` Cron schedule (`*/10 * * * *` Pro vs `0 2 * * *` Hobby)  
+**Constraints**: Must obey `AGENTS.md` Atomic Task workflow (implement ONE task, verify, give commit commands, stop for user acceptance); must comply with Vietnam Decree 13/2023/NĐ-CP for student ID card storage and deletion; confirmed **Vercel Hobby** (`vercel.json` `"0 2 * * *"` + `.github/workflows/cron-reconcile.yml` `"*/15 * * * *"`) and **Supabase Storage** (`unicycle-public` + `unicycle-private`)  
 **Scale/Scope**: Full-catalog PostgreSQL search & pagination beyond 50 listings; ~25–30 files touched across 5 independent atomic commits
 
 ## Constitution Check
@@ -56,7 +56,8 @@ specs/001-high-priority-fixes/
 ### Source Code (repository root)
 
 ```text
-vercel.json                                        # [NEW - Task 1] Scheduled Cron /api/cron/reconcile
+vercel.json                                        # [NEW - Task 1] Scheduled Cron /api/cron/reconcile (0 2 * * * Hobby)
+.github/workflows/cron-reconcile.yml               # [NEW - Task 1] 15-minute Cron trigger for Vercel Hobby
 .env.example                                       # [MODIFY - Task 1] Document CRON_SECRET
 
 app/
@@ -118,7 +119,7 @@ scripts/
 
 ## Atomic Implementation Rollout (5 Independent Committable Tasks)
 
-1. **Task 1 (Item #6 — Cron & Polling Separation)**: Add `vercel.json`, `.env.example` `CRON_SECRET` + fail-closed check in `app/api/cron/reconcile/route.ts`, create `app/api/orders/[id]/status/route.ts`, update `HandoverQrModal.tsx`, and remove `reconcileExpiredOrders()`/`reconcileBlindReviews48h()` from the 5 `GET` routes. *(Verify, propose commit, stop for review.)*
+1. **Task 1 (Item #6 — Cron & Polling Separation)**: Add `vercel.json` (`0 2 * * *`), `.github/workflows/cron-reconcile.yml` (`*/15 * * * *`), `.env.example` `CRON_SECRET` + fail-closed check in `app/api/cron/reconcile/route.ts`, create `app/api/orders/[id]/status/route.ts`, update `HandoverQrModal.tsx`, and remove `reconcileExpiredOrders()`/`reconcileBlindReviews48h()` from the 5 `GET` routes. *(Verify, propose commit, stop for review.)*
 2. **Task 2 (Item #8 — Honest Relayer/Verifier & `after()`)**: Update `lib/blockchain/relayer.ts` (`SUBMITTED` persistence, timeout preservation, `reconcileSubmittedChainTxs`), wire `reconcileSubmittedChainTxs` into `app/api/cron/reconcile/route.ts`, update `lib/blockchain/verifier.ts` (`parseCalldataAnchor`, `PARTIAL_ANCHOR_VERIFIED`) & `PassportClient.tsx`, and move Relayer calls into Next.js `after()` in `POST /api/listings`, `POST /api/orders/[id]/handover`, and `PATCH /api/orders/[id]` (+ `SellForm.tsx` async hint). *(Verify, propose commit, stop for review.)*
 3. **Task 3 (Item #7 — PostgreSQL Search, `multiOwner` & Pagination)**: Add `Listing.searchText` + index to `prisma/schema.prisma`, create `lib/utils/listing-search.ts` & `scripts/backfill-search-text.ts`, update `POST /api/listings`, `PATCH /api/listings/[id]`, `prisma/seed.ts`, refactor `lib/data/marketplace.ts` (`queryMarketplaceListings`) & `GET /api/listings`, and connect SSR pages + `ProductsExplorer.tsx`. *(Verify, propose commit, stop for review.)*
 4. **Task 4A (Item #5 Backend — Supabase Storage, Signed URLs & Physical Deletion)**: Create `lib/storage/supabase-storage.ts` & `app/api/uploads/image/route.ts`, remove hardcoded URL in `lib/supabase.ts`, add signed URLs in `GET /api/admin`, and integrate physical bucket deletion in `admin/route.ts`, `verify-student/route.ts`, `profile/route.ts`, `account/route.ts`, and `listings/[id]/route.ts`. *(Verify, propose commit, stop for review.)*

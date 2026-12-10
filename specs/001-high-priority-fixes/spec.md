@@ -23,7 +23,7 @@ When buyers or sellers browse listings, inspect orders, open the admin dashboard
 1. **Given** a seller opens `HandoverQrModal` for an `ACCEPTED` order, **When** the client polls every 4 seconds, **Then** it requests `GET /api/orders/[id]/status`, receives only `{ id, status, updatedAt }` with `Cache-Control: no-store`, and stops polling automatically once the QR expires or the order reaches a terminal state (`COMPLETED`, `AUTO_COMPLETED`, `CANCELLED`, `EXPIRED`).
 2. **Given** an unauthenticated user or a third party who is neither buyer, seller, nor `ADMIN` requests `GET /api/orders/[id]/status`, **When** the handler evaluates authorization, **Then** it returns HTTP `401` (unauthenticated) or `403` (unauthorized).
 3. **Given** a client requests `GET /api/listings`, `GET /api/orders`, `GET /api/orders/[id]`, `GET /api/admin`, or `GET /api/profile`, **When** the response is served, **Then** neither `reconcileExpiredOrders()` nor `reconcileBlindReviews48h()` is executed on the read path.
-4. **Given** `vercel.json` schedules `/api/cron/reconcile` and `NODE_ENV === "production"`, **When** `/api/cron/reconcile` is called without a valid `CRON_SECRET` (or `CRON_SECRET` is unset in production), **Then** the request is rejected (`401` or `500`), whereas a valid `Bearer <CRON_SECRET>` triggers order/listing/review reconciliation and pending chain transaction processing.
+4. **Given** `vercel.json` schedules daily `/api/cron/reconcile` (`0 2 * * *` for Vercel Hobby) alongside `.github/workflows/cron-reconcile.yml` (`*/15 * * * *`) and `NODE_ENV === "production"`, **When** `/api/cron/reconcile` is called without a valid `CRON_SECRET` (or `CRON_SECRET` is unset in production), **Then** the request is rejected (`401` or `500`), whereas a valid `Bearer <CRON_SECRET>` triggers order/listing/review reconciliation and pending chain transaction processing.
 
 ---
 
@@ -79,7 +79,7 @@ Listing photos, user avatars, and student ID cards are compressed on the client 
 
 ### Edge Cases
 
-- **Vercel Plan Cron Limits**: `vercel.json` schedule `*/10 * * * *` requires Vercel Pro; on Vercel Hobby, `vercel.json` must use a daily schedule (e.g., `0 2 * * *`) supplemented optionally by an external/GitHub Actions scheduler invoking `/api/cron/reconcile` with `CRON_SECRET`.
+- **Vercel Plan Cron Limits**: On the confirmed **Vercel Hobby** plan, `vercel.json` uses a daily schedule (`0 2 * * *`) paired with `.github/workflows/cron-reconcile.yml` (`*/15 * * * *` + `workflow_dispatch`) invoking `/api/cron/reconcile` with `CRON_SECRET` (no-op gracefully if `APP_URL`/`CRON_SECRET` GitHub secrets are not yet configured).
 - **Missing `CRON_SECRET` in Production**: If `NODE_ENV === "production"` and `CRON_SECRET` is unset, `GET /api/cron/reconcile` MUST fail closed (`500`) rather than executing unprotected.
 - **Dropped Blockchain Transactions**: If a `SUBMITTED` transaction stays unconfirmed on Fuji RPC and `getTransaction` throws `TransactionNotFoundError` after 15 minutes from `submittedAt`, Cron marks it `FAILED` (or `NEEDS_ATTENTION` at `attempts >= 3`) so it is retried cleanly rather than stuck in `SUBMITTED` forever.
 - **Legacy Calldata Anchors**: Older anchor transactions lacking `transfers=` or `flagged=` fields must never be misclassified as `VERIFIED_MATCH` 5/5 or falsely flagged as `MISMATCH_DETECTED` when `exists`, `commit`, and `owner` match — they map to `PARTIAL_ANCHOR_VERIFIED`.
@@ -92,7 +92,7 @@ Listing photos, user avatars, and student ID cards are compressed on the client 
 
 - **FR-001**: System MUST provide `GET /api/orders/[id]/status` returning only `{ id, status, updatedAt }` with `Cache-Control: no-store`, restricted to `buyerId`, `sellerId`, or `ADMIN`.
 - **FR-002**: `HandoverQrModal` MUST poll `GET /api/orders/[id]/status` instead of `GET /api/orders/[id]`, and MUST stop polling when expired or in a terminal order status.
-- **FR-003**: System MUST remove `reconcileExpiredOrders()` and `reconcileBlindReviews48h()` from all `GET` endpoints (`/api/listings`, `/api/orders`, `/api/orders/[id]`, `/api/admin`, `/api/profile`) and configure scheduled execution via `vercel.json` targeting `/api/cron/reconcile`.
+- **FR-003**: System MUST remove `reconcileExpiredOrders()` and `reconcileBlindReviews48h()` from all `GET` endpoints (`/api/listings`, `/api/orders`, `/api/orders/[id]`, `/api/admin`, `/api/profile`), configure `vercel.json` daily Cron (`0 2 * * *` for Vercel Hobby), and add `.github/workflows/cron-reconcile.yml` (`*/15 * * * *`) targeting `/api/cron/reconcile`.
 - **FR-004**: `GET /api/cron/reconcile` MUST enforce `CRON_SECRET` authorization in production (failing closed with HTTP `500` if unset and `401` on mismatch) and document `CRON_SECRET` in `.env.example`.
 - **FR-005**: `POST /api/listings`, `POST /api/orders/[id]/handover`, and `PATCH /api/orders/[id]` (`confirm_handover`) MUST execute `processItemChainQueue()` asynchronously via Next.js `after()` and return immediately with `chainSyncStatus: "QUEUED"`.
 - **FR-006**: Relayer (`lib/blockchain/relayer.ts`) MUST persist `txHash` with `status: "SUBMITTED"` immediately after broadcast, mark `CONFIRMED` ONLY when `receipt.status === "success"`, mark `FAILED`/`NEEDS_ATTENTION` when `receipt.status === "reverted"`, and keep `SUBMITTED` on receipt timeout while halting subsequent dependent transactions for the item.
@@ -130,6 +130,6 @@ Listing photos, user avatars, and student ID cards are compressed on the client 
 
 ## Assumptions
 
-- **Object Storage Provider**: Supabase Storage is used (`unicycle-public` + `unicycle-private`) because `@supabase/supabase-js` and Supabase service credentials are already configured in `.env` and `next.config.ts`.
-- **Vercel Cron Frequency**: `vercel.json` defaults to `*/10 * * * *` (10-minute interval for Vercel Pro); if deploying to Vercel Hobby, the schedule in `vercel.json` is adjusted to `0 2 * * *` (with optional GitHub Actions scheduled trigger).
+- **Object Storage Provider**: Confirmed **Supabase Storage** (`unicycle-public` + `unicycle-private`) because `@supabase/supabase-js` and Supabase service credentials are already configured in `.env` and `next.config.ts`.
+- **Vercel Cron Frequency**: Confirmed **Vercel Hobby** tier — `vercel.json` uses `"0 2 * * *"` (daily), paired with `.github/workflows/cron-reconcile.yml` (`*/15 * * * *`) for 15-minute reconciliation once `APP_URL` and `CRON_SECRET` repository secrets are set.
 - **Existing Legacy Data**: Existing Base64 rows in development/production databases will remain readable until `scripts/migrate-base64-images.ts` is run, after which `createPrivateSignedUrl` and UI components only encounter Storage URLs/refs.
