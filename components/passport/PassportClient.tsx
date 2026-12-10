@@ -79,6 +79,7 @@ export interface OnChainVerificationReport {
   itemId: string;
   status:
     | "VERIFIED_MATCH"
+    | "PARTIAL_ANCHOR_VERIFIED"
     | "PENDING_SYNC"
     | "MISMATCH_DETECTED"
     | "NOT_ANCHORED_YET"
@@ -986,6 +987,8 @@ export function PassportClient({ initialData }: PassportClientProps) {
                     className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
                       verificationReport.status === "VERIFIED_MATCH"
                         ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                        : verificationReport.status === "PARTIAL_ANCHOR_VERIFIED"
+                        ? "bg-indigo-100 text-indigo-800 border border-indigo-300"
                         : verificationReport.status === "PENDING_SYNC"
                         ? "bg-amber-100 text-amber-800 border border-amber-300"
                         : verificationReport.status === "SIMULATED_MODE"
@@ -994,6 +997,7 @@ export function PassportClient({ initialData }: PassportClientProps) {
                     }`}
                   >
                     {verificationReport.status === "VERIFIED_MATCH" && "Khớp toàn vẹn 100%"}
+                    {verificationReport.status === "PARTIAL_ANCHOR_VERIFIED" && "Đã neo Calldata (Xác thực một phần)"}
                     {verificationReport.status === "PENDING_SYNC" && "Đang chờ đồng bộ"}
                     {verificationReport.status === "SIMULATED_MODE" && "Chế độ mô phỏng"}
                     {verificationReport.status === "NOT_ANCHORED_YET" && "Chưa neo on-chain"}

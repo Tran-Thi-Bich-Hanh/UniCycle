@@ -1,6 +1,7 @@
 import {
   createPublicClient,
   createWalletClient,
+  hexToString,
   http,
   isHex,
   keccak256,
@@ -97,6 +98,28 @@ export interface RelayerProcessResult {
   errors: string[];
 }
 
+export interface ParsedCalldataAnchor {
+  kind: string;
+  passport: string;
+  owner?: string;
+  from?: string;
+  to?: string;
+  commit?: string;
+  order?: string;
+  seq?: number;
+  transfers?: number;
+  flagged?: boolean;
+  ts?: number;
+}
+
+export interface SubmittedReconcileResult {
+  checkedCount: number;
+  confirmedCount: number;
+  failedCount: number;
+  stillPendingCount: number;
+  errors: string[];
+}
+
 /**
  * Tạo payload calldata UTF-8 chuẩn hóa để neo bằng chứng Passport trực tiếp lên Avalanche Fuji
  */
@@ -109,6 +132,8 @@ function buildCalldataAnchorHex(params: {
   itemCommit?: string | null;
   orderId?: string | null;
   seq?: number;
+  transferCount?: number;
+  flagged?: boolean;
 }): Hex {
   const payload = [
     "UNICYCLE_PASSPORT_V1",
@@ -120,11 +145,197 @@ function buildCalldataAnchorHex(params: {
     params.itemCommit ? `commit=${params.itemCommit}` : null,
     params.orderId ? `order=${params.orderId}` : null,
     params.seq !== undefined ? `seq=${params.seq}` : null,
+    params.transferCount !== undefined ? `transfers=${params.transferCount}` : null,
+    params.flagged !== undefined ? `flagged=${params.flagged ? "1" : "0"}` : null,
     `ts=${Date.now()}`,
   ]
     .filter(Boolean)
     .join("|");
   return toHex(payload);
+}
+
+/**
+ * Giải mã calldata UTF-8 chuẩn UNICYCLE_PASSPORT_V1 từ giao dịch Calldata Anchor trên Fuji
+ */
+export function parseCalldataAnchor(inputHex?: string | null): ParsedCalldataAnchor | null {
+  if (!inputHex || !isHex(inputHex) || inputHex === "0x") {
+    return null;
+  }
+  try {
+    const decoded = hexToString(inputHex as Hex);
+    const parts = decoded.split("|");
+    if (parts[0] !== "UNICYCLE_PASSPORT_V1") {
+      return null;
+    }
+
+    const kv = new Map<string, string>();
+    for (const part of parts.slice(1)) {
+      const eqIdx = part.indexOf("=");
+      if (eqIdx <= 0) continue;
+      kv.set(part.slice(0, eqIdx), part.slice(eqIdx + 1));
+    }
+
+    const kind = kv.get("kind");
+    const passport = kv.get("passport");
+    if (!kind || !passport) {
+      return null;
+    }
+
+    const seqRaw = kv.get("seq");
+    const transfersRaw = kv.get("transfers");
+    const flaggedRaw = kv.get("flagged");
+    const tsRaw = kv.get("ts");
+
+    const seqNum = seqRaw !== undefined ? Number(seqRaw) : undefined;
+    const transfersNum = transfersRaw !== undefined ? Number(transfersRaw) : undefined;
+    const tsNum = tsRaw !== undefined ? Number(tsRaw) : undefined;
+
+    return {
+      kind,
+      passport,
+      owner: kv.get("owner"),
+      from: kv.get("from"),
+      to: kv.get("to"),
+      commit: kv.get("commit"),
+      order: kv.get("order"),
+      seq: Number.isFinite(seqNum) ? seqNum : undefined,
+      transfers: Number.isFinite(transfersNum) ? transfersNum : undefined,
+      flagged:
+        flaggedRaw === "1" || flaggedRaw === "true"
+          ? true
+          : flaggedRaw === "0" || flaggedRaw === "false"
+          ? false
+          : undefined,
+      ts: Number.isFinite(tsNum) ? tsNum : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isTxNotFoundError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const name = err.name || "";
+  const msg = err.message.toLowerCase();
+  return (
+    name.includes("TransactionNotFound") ||
+    name.includes("TransactionReceiptNotFound") ||
+    msg.includes("could not be found")
+  );
+}
+
+function isReceiptTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const name = err.name || "";
+  const msg = err.message.toLowerCase();
+  return name.includes("Timeout") || msg.includes("timed out") || msg.includes("timeout");
+}
+
+const SUBMITTED_DROP_GRACE_MS = 15 * 60 * 1000;
+
+/**
+ * Đối soát các giao dịch đang ở trạng thái SUBMITTED trên Avalanche Fuji RPC:
+ * - Có receipt success -> CONFIRMED
+ * - Có receipt reverted -> FAILED / NEEDS_ATTENTION
+ * - Mất khỏi mempool quá 15 phút -> FAILED / NEEDS_ATTENTION để retry
+ */
+export async function reconcileSubmittedChainTxs(
+  limit = 10,
+  itemId?: string
+): Promise<SubmittedReconcileResult> {
+  const result: SubmittedReconcileResult = {
+    checkedCount: 0,
+    confirmedCount: 0,
+    failedCount: 0,
+    stillPendingCount: 0,
+    errors: [],
+  };
+
+  try {
+    const submittedTxs = await prisma.chainTx.findMany({
+      where: {
+        status: "SUBMITTED",
+        txHash: { not: null },
+        ...(itemId ? { itemId } : {}),
+      },
+      orderBy: { submittedAt: "asc" },
+      take: limit,
+    });
+
+    if (submittedTxs.length === 0) {
+      return result;
+    }
+
+    const publicClient = getFujiPublicClient();
+    const now = Date.now();
+
+    for (const tx of submittedTxs) {
+      if (!tx.txHash || !isHex(tx.txHash)) continue;
+      result.checkedCount++;
+
+      try {
+        const receipt = await publicClient.getTransactionReceipt({
+          hash: tx.txHash as Hex,
+        });
+
+        if (receipt.status === "success") {
+          await prisma.chainTx.update({
+            where: { id: tx.id },
+            data: {
+              status: "CONFIRMED",
+              confirmedAt: new Date(),
+              lastError: null,
+            },
+          });
+          result.confirmedCount++;
+        } else {
+          const nextStatus = tx.attempts >= 3 ? "NEEDS_ATTENTION" : "FAILED";
+          await prisma.chainTx.update({
+            where: { id: tx.id },
+            data: {
+              status: nextStatus,
+              lastError: "Transaction reverted on Avalanche Fuji.",
+            },
+          });
+          result.failedCount++;
+        }
+      } catch (err) {
+        if (isTxNotFoundError(err)) {
+          const submittedTime = (tx.submittedAt || tx.createdAt).getTime();
+          if (now - submittedTime > SUBMITTED_DROP_GRACE_MS) {
+            try {
+              await publicClient.getTransaction({ hash: tx.txHash as Hex });
+              result.stillPendingCount++;
+            } catch (txLookupErr) {
+              if (isTxNotFoundError(txLookupErr)) {
+                const nextStatus = tx.attempts >= 3 ? "NEEDS_ATTENTION" : "FAILED";
+                await prisma.chainTx.update({
+                  where: { id: tx.id },
+                  data: {
+                    status: nextStatus,
+                    lastError: "Transaction dropped from mempool after 15 minutes.",
+                  },
+                });
+                result.failedCount++;
+              } else {
+                result.stillPendingCount++;
+              }
+            }
+          } else {
+            result.stillPendingCount++;
+          }
+        } else {
+          const msg = err instanceof Error ? err.message : String(err);
+          result.errors.push(msg);
+          result.stillPendingCount++;
+        }
+      }
+    }
+  } catch (err) {
+    result.errors.push(err instanceof Error ? err.message : String(err));
+  }
+
+  return result;
 }
 
 /**
@@ -179,7 +390,7 @@ export async function processItemChainQueue(
       return result;
     }
 
-    const allChainTxs = [...item.chainTxs];
+    let allChainTxs = [...item.chainTxs];
 
     // Tự động tạo bản ghi ChainTx REGISTER gốc nếu món đồ đã bật Passport nhưng chưa có hàng đợi
     if (item.passportEnabled && allChainTxs.length === 0) {
@@ -199,6 +410,19 @@ export async function processItemChainQueue(
     const publicClient = getFujiPublicClient();
     const relayer = getFujiRelayerWalletClient();
 
+    // Kiểm tra lại các giao dịch SUBMITTED có txHash của item trước khi xử lý tiếp
+    if (relayer && allChainTxs.some((t) => t.status === "SUBMITTED" && t.txHash)) {
+      await reconcileSubmittedChainTxs(10, item.id);
+      allChainTxs = await prisma.chainTx.findMany({
+        where: { itemId: item.id },
+        orderBy: { createdAt: "asc" },
+      });
+    }
+
+    const hasInFlightSubmitted = allChainTxs.some(
+      (t) => t.status === "SUBMITTED" && Boolean(t.txHash)
+    );
+
     // 2. Chọn các giao dịch cần phát sóng / sửa chữa
     let rpcReachable = false;
     if (options?.repairMissingOnChain && relayer) {
@@ -211,26 +435,29 @@ export async function processItemChainQueue(
     }
 
     const txsToProcess: typeof allChainTxs = [];
-    for (const tx of allChainTxs) {
-      if (tx.status === "QUEUED" || (tx.status === "FAILED" && tx.attempts < 3)) {
-        txsToProcess.push(tx);
-        continue;
-      }
-
-      if (options?.repairMissingOnChain && relayer && rpcReachable) {
-        if (tx.status === "SUBMITTED" && !tx.txHash) {
+    if (!hasInFlightSubmitted) {
+      for (const tx of allChainTxs) {
+        if (tx.status === "QUEUED" || (tx.status === "FAILED" && tx.attempts < 3)) {
           txsToProcess.push(tx);
           continue;
         }
-        if (tx.status === "CONFIRMED") {
-          const existsOnFuji = await isTxOnFujiChain(publicClient, tx.txHash);
-          if (!existsOnFuji) {
+
+        if (options?.repairMissingOnChain && relayer && rpcReachable) {
+          if (tx.status === "SUBMITTED" && !tx.txHash) {
             txsToProcess.push(tx);
+            continue;
+          }
+          if (tx.status === "CONFIRMED") {
+            const existsOnFuji = await isTxOnFujiChain(publicClient, tx.txHash);
+            if (!existsOnFuji) {
+              txsToProcess.push(tx);
+            }
           }
         }
       }
     }
 
+    const currentOwner = item.owners[item.owners.length - 1];
     const transferChainTxs = allChainTxs.filter((t) => t.kind === "TRANSFER");
     const transferEvents = item.events.filter((e) => e.eventType === "TRANSFERRED");
 
@@ -265,12 +492,14 @@ export async function processItemChainQueue(
           const anchorData = buildCalldataAnchorHex({
             kind: txRecord.kind,
             passportId: item.passportId!,
-            ownerHash: firstOwner?.ownerHash,
+            ownerHash: currentOwner?.ownerHash || firstOwner?.ownerHash,
             fromHash: transferEvent?.fromOwnerHash,
             toHash: transferEvent?.toOwnerHash,
             itemCommit: item.itemCommit,
             orderId: transferEvent?.orderId,
             seq: transferEvent?.seq,
+            transferCount: transferEvents.length,
+            flagged: item.passportStatus === "FLAGGED",
           });
           return relayer.client.sendTransaction({
             to: relayer.account.address,
@@ -385,29 +614,75 @@ export async function processItemChainQueue(
           }
 
           if (txHash && isHex(txHash)) {
-            // Chờ nhận biên lai giao dịch (Receipt) trên Fuji
+            // Lưu txHash ngay lập tức ở trạng thái SUBMITTED trước khi chờ biên lai
+            await prisma.chainTx.update({
+              where: { id: txRecord.id },
+              data: {
+                status: "SUBMITTED",
+                txHash,
+                lastError: null,
+              },
+            });
+
+            let receiptConfirmed = false;
             try {
-              await publicClient.waitForTransactionReceipt({ hash: txHash as Hex, timeout: 25_000 });
+              const receipt = await publicClient.waitForTransactionReceipt({
+                hash: txHash as Hex,
+                timeout: 20_000,
+              });
+              if (receipt.status === "reverted") {
+                throw new Error("Transaction reverted on Avalanche Fuji.");
+              }
+              receiptConfirmed = true;
             } catch (waitErr) {
-              console.warn("Chờ receipt Fuji timeout, giao dịch đã được phát sóng:", waitErr);
+              if (waitErr instanceof Error && waitErr.message.includes("reverted")) {
+                throw waitErr;
+              }
+              const errNote = isReceiptTimeoutError(waitErr)
+                ? "Receipt timeout (20s) — awaiting Cron confirmation."
+                : `Receipt check interrupted — awaiting Cron confirmation: ${
+                    waitErr instanceof Error ? waitErr.message : String(waitErr)
+                  }`;
+              console.warn("Chờ receipt Fuji chưa hoàn tất, giữ trạng thái SUBMITTED:", errNote);
+              await prisma.chainTx.update({
+                where: { id: txRecord.id },
+                data: {
+                  status: "SUBMITTED",
+                  txHash,
+                  lastError: errNote.slice(0, 500),
+                },
+              });
+              // Dừng xử lý các giao dịch phụ thuộc kế tiếp của cùng món đồ cho đến khi tx này xác nhận
+              break;
+            }
+
+            if (receiptConfirmed) {
+              await prisma.chainTx.update({
+                where: { id: txRecord.id },
+                data: {
+                  status: "CONFIRMED",
+                  txHash,
+                  confirmedAt: new Date(),
+                  lastError: null,
+                },
+              });
+              result.confirmedCount++;
             }
           }
         } else {
           // CHẾ ĐỘ MÔ PHỎNG KHI CHƯA ĐIỀN PRIVATE KEY:
           txHash = `0x${keccak256(toHex(`${item.passportId}:${txRecord.kind}:${txRecord.id}`)).slice(2)}`;
+          await prisma.chainTx.update({
+            where: { id: txRecord.id },
+            data: {
+              status: "CONFIRMED",
+              txHash,
+              confirmedAt: new Date(),
+              lastError: null,
+            },
+          });
+          result.confirmedCount++;
         }
-
-        // Cập nhật trạng thái CONFIRMED
-        await prisma.chainTx.update({
-          where: { id: txRecord.id },
-          data: {
-            status: "CONFIRMED",
-            txHash,
-            confirmedAt: new Date(),
-            lastError: null,
-          },
-        });
-        result.confirmedCount++;
       } catch (stepError) {
         const errorMsg = stepError instanceof Error ? stepError.message : String(stepError);
         result.errors.push(errorMsg);

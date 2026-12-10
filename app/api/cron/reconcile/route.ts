@@ -2,7 +2,10 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { reconcileExpiredOrders } from "@/lib/utils/order-timeouts";
-import { processItemChainQueue } from "@/lib/blockchain/relayer";
+import {
+  processItemChainQueue,
+  reconcileSubmittedChainTxs,
+} from "@/lib/blockchain/relayer";
 
 function isMatchingSecret(candidate: string | null, expected: string): boolean {
   if (!candidate) return false;
@@ -50,12 +53,30 @@ export async function GET(req: NextRequest) {
     // 1. Chạy bộ đối soát tất cả timeout nghiệp vụ & SLA
     await reconcileExpiredOrders();
 
-    // 2. Xử lý hàng đợi Relayer Avalanche Fuji (tối đa 5 item mỗi lượt để tránh timeout serverless)
+    // 2. Đối soát các giao dịch SUBMITTED đã phát sóng + xử lý hàng đợi Relayer Avalanche Fuji
+    let submittedReconciliation = {
+      checkedCount: 0,
+      confirmedCount: 0,
+      failedCount: 0,
+      stillPendingCount: 0,
+    };
     let processedItemsCount = 0;
     let confirmedTxsCount = 0;
     const errors: string[] = [];
 
     try {
+      const subRes = await reconcileSubmittedChainTxs(10);
+      submittedReconciliation = {
+        checkedCount: subRes.checkedCount,
+        confirmedCount: subRes.confirmedCount,
+        failedCount: subRes.failedCount,
+        stillPendingCount: subRes.stillPendingCount,
+      };
+      confirmedTxsCount += subRes.confirmedCount;
+      if (subRes.errors.length > 0) {
+        errors.push(...subRes.errors);
+      }
+
       const pendingTxs = await prisma.chainTx.findMany({
         where: {
           status: { in: ["QUEUED", "FAILED"] },
@@ -82,6 +103,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       executedAt: new Date().toISOString(),
+      submittedReconciliation,
       blockchainSync: {
         processedItemsCount,
         confirmedTxsCount,

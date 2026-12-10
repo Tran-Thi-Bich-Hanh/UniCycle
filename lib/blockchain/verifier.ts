@@ -9,13 +9,21 @@ import {
   ensureBytes32,
   getFujiPublicClient,
   getFujiRelayerWalletClient,
+  parseCalldataAnchor,
   processItemChainQueue,
+  reconcileSubmittedChainTxs,
 } from "./relayer";
 
 export interface OnChainVerificationReport {
   passportId: string;
   itemId: string;
-  status: "VERIFIED_MATCH" | "PENDING_SYNC" | "MISMATCH_DETECTED" | "NOT_ANCHORED_YET" | "SIMULATED_MODE";
+  status:
+    | "VERIFIED_MATCH"
+    | "PARTIAL_ANCHOR_VERIFIED"
+    | "PENDING_SYNC"
+    | "MISMATCH_DETECTED"
+    | "NOT_ANCHORED_YET"
+    | "SIMULATED_MODE";
   contractAddress: string;
   network: string;
   checks: {
@@ -61,14 +69,27 @@ export async function verifyPassportOnChain(
   const hasRelayer = Boolean(getFujiRelayerWalletClient());
 
   let chainTxs = item.chainTxs;
+
+  if (hasRelayer && chainTxs.some((tx) => tx.status === "SUBMITTED" && Boolean(tx.txHash))) {
+    await reconcileSubmittedChainTxs(5, item.id);
+    chainTxs = await prisma.chainTx.findMany({
+      where: { itemId: item.id },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
   let latestConfirmedTx = chainTxs.find((tx) => tx.status === "CONFIRMED" && tx.txHash);
+  const hasInFlightSubmitted = chainTxs.some(
+    (tx) => tx.status === "SUBMITTED" && Boolean(tx.txHash)
+  );
   const hasPendingOrFailed = chainTxs.some(
     (tx) => tx.status === "QUEUED" || (tx.status === "FAILED" && tx.attempts < 3)
   );
 
-  let shouldSyncOrRepair = (item.passportEnabled && chainTxs.length === 0) || hasPendingOrFailed;
+  let shouldSyncOrRepair =
+    !hasInFlightSubmitted && ((item.passportEnabled && chainTxs.length === 0) || hasPendingOrFailed);
 
-  if (!shouldSyncOrRepair && hasRelayer && latestConfirmedTx?.txHash) {
+  if (!hasInFlightSubmitted && !shouldSyncOrRepair && hasRelayer && latestConfirmedTx?.txHash) {
     try {
       await publicClient.getBlockNumber();
       const existingTx = await publicClient.getTransaction({
@@ -217,28 +238,134 @@ export async function verifyPassportOnChain(
     }
 
     if (!contractVerified && latestConfirmedTx?.txHash && isHex(latestConfirmedTx.txHash)) {
+      const txHashHex = latestConfirmedTx.txHash as Hex;
       const onChainTx = await publicClient.getTransaction({
-        hash: latestConfirmedTx.txHash as Hex,
+        hash: txHashHex,
       });
 
       if (onChainTx?.hash) {
-        report.checks.exists.onChain = true;
-        report.checks.exists.passed = true;
-        report.checks.commitMatch.onChain = item.itemCommit;
-        report.checks.commitMatch.passed = Boolean(item.itemCommit);
-        report.checks.ownerMatch.onChain = currentOwner?.ownerHash || null;
-        report.checks.ownerMatch.passed = Boolean(currentOwner?.ownerHash);
-        report.checks.transferCountMatch.onChain = transferEvents.length;
-        report.checks.transferCountMatch.passed = true;
-        report.checks.flagStatusMatch.onChain = item.passportStatus === "FLAGGED";
-        report.checks.flagStatusMatch.passed = true;
-
-        report.status = "VERIFIED_MATCH";
         report.latestTxHash = latestConfirmedTx.txHash;
         report.explorerUrl = `${SNOWTRACE_BASE_URL}/tx/${latestConfirmedTx.txHash}`;
-        report.message = `Đã xác thực giao dịch thật trên Avalanche Fuji C-Chain (Block #${
-          onChainTx.blockNumber ? onChainTx.blockNumber.toString() : "Confirmed"
-        }) — Khớp toàn vẹn 100% ✓`;
+
+        let receipt: Awaited<ReturnType<typeof publicClient.getTransactionReceipt>> | null = null;
+        try {
+          receipt = await publicClient.getTransactionReceipt({ hash: txHashHex });
+        } catch {
+          receipt = null;
+        }
+
+        if (!receipt) {
+          report.status = "PENDING_SYNC";
+          report.message =
+            "Giao dịch đã phát sóng lên Avalanche Fuji và đang chờ xác nhận block (chưa có biên lai).";
+          return report;
+        }
+
+        if (receipt.status !== "success") {
+          report.checks.exists.onChain = false;
+          report.checks.exists.passed = false;
+          report.status = "MISMATCH_DETECTED";
+          report.message =
+            "Giao dịch neo trên Avalanche Fuji đã bị revert (thất bại), không thể xác thực.";
+          return report;
+        }
+
+        const parsed = parseCalldataAnchor(onChainTx.input);
+        if (
+          !parsed ||
+          ensureBytes32(parsed.passport).toLowerCase() !== passportIdBytes32.toLowerCase()
+        ) {
+          report.checks.exists.onChain = false;
+          report.checks.exists.passed = false;
+          report.status = "MISMATCH_DETECTED";
+          report.message =
+            "Giao dịch trên Avalanche Fuji không chứa calldata UniCycle Passport hợp lệ hoặc không khớp mã hộ chiếu.";
+          return report;
+        }
+
+        report.checks.exists.onChain = true;
+        report.checks.exists.passed = true;
+
+        const onChainCommit = parsed.commit ?? null;
+        const commitPassed = Boolean(
+          onChainCommit &&
+            item.itemCommit &&
+            ensureBytes32(onChainCommit).toLowerCase() ===
+              ensureBytes32(item.itemCommit).toLowerCase()
+        );
+        const commitContradicts = Boolean(onChainCommit && item.itemCommit && !commitPassed);
+        report.checks.commitMatch.onChain = onChainCommit;
+        report.checks.commitMatch.passed = commitPassed;
+
+        const anchoredOwner =
+          parsed.kind === "TRANSFER"
+            ? parsed.to ?? parsed.owner ?? null
+            : parsed.owner ?? parsed.to ?? null;
+        const ownerPassed = Boolean(
+          anchoredOwner &&
+            currentOwner?.ownerHash &&
+            ensureBytes32(anchoredOwner).toLowerCase() ===
+              ensureBytes32(currentOwner.ownerHash).toLowerCase()
+        );
+        const ownerContradicts = Boolean(
+          anchoredOwner && currentOwner?.ownerHash && !ownerPassed
+        );
+        report.checks.ownerMatch.onChain = anchoredOwner;
+        report.checks.ownerMatch.passed = ownerPassed;
+
+        let transferContradicts = false;
+        if (parsed.transfers !== undefined) {
+          report.checks.transferCountMatch.onChain = parsed.transfers;
+          report.checks.transferCountMatch.passed = parsed.transfers === transferEvents.length;
+          transferContradicts = !report.checks.transferCountMatch.passed;
+        } else {
+          report.checks.transferCountMatch.onChain = -1;
+          report.checks.transferCountMatch.passed = false;
+        }
+
+        let flagContradicts = false;
+        if (parsed.flagged !== undefined) {
+          report.checks.flagStatusMatch.onChain = parsed.flagged;
+          report.checks.flagStatusMatch.passed =
+            parsed.flagged === (item.passportStatus === "FLAGGED");
+          flagContradicts = !report.checks.flagStatusMatch.passed;
+        } else {
+          report.checks.flagStatusMatch.onChain = false;
+          report.checks.flagStatusMatch.passed = false;
+        }
+
+        const blockLabel = onChainTx.blockNumber
+          ? onChainTx.blockNumber.toString()
+          : "Confirmed";
+
+        if (
+          commitContradicts ||
+          ownerContradicts ||
+          transferContradicts ||
+          flagContradicts ||
+          !commitPassed ||
+          !ownerPassed
+        ) {
+          report.status = "MISMATCH_DETECTED";
+          report.message = `Dữ liệu giải mã từ calldata trên Avalanche Fuji (Block #${blockLabel}) có sai lệch hoặc thiếu thông tin đối chiếu với CSDL.`;
+          return report;
+        }
+
+        const allFivePassed =
+          report.checks.exists.passed &&
+          report.checks.commitMatch.passed &&
+          report.checks.ownerMatch.passed &&
+          report.checks.transferCountMatch.passed &&
+          report.checks.flagStatusMatch.passed;
+
+        if (allFivePassed) {
+          report.status = "VERIFIED_MATCH";
+          report.message = `Đã xác thực calldata đầy đủ trên Avalanche Fuji C-Chain (Block #${blockLabel}) — Khớp 5/5 tiêu chí ✓`;
+          return report;
+        }
+
+        report.status = "PARTIAL_ANCHOR_VERIFIED";
+        report.message = `Đã neo giao dịch Calldata Anchor trên Avalanche Fuji (Block #${blockLabel}): khớp mã hộ chiếu, cam kết món đồ và chủ sở hữu; calldata cũ chưa chứa đủ trạng thái chuyển giao/gắn cờ như Smart Contract.`;
         return report;
       }
     }
